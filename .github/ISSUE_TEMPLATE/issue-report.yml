@@ -25,6 +25,7 @@ body:
         - Audi
         - VW
         - Porsche
+        - Cupra
     validations:
       required: true
 
@@ -50,6 +51,6 @@ body:
     id: issue-description
     attributes:
       label: Exact description of the issue
-      description: Explain what happened, what you expected, and the steps needed to reproduce the issue. Include any error messages.
+      description: Explain what happened, in English, what you expected, and the steps needed to reproduce the issue. Include any error messages.
     validations:
       required: true
