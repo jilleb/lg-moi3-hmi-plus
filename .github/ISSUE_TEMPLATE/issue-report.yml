@@ -1,5 +1,5 @@
 name: Issue report
-description: Report a problem with HMI+.
+description: Report a problem with HMI+ (in English!). 
 body:
   - type: markdown
     attributes:
