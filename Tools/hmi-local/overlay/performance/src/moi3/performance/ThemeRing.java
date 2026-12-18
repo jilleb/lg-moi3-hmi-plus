@@ -43,6 +43,12 @@ final class ThemeRing {
     static final int FACE_TRACK = 0xFF333333, FACE_UNIT = 0xFFBDBDBD, FACE_MAX = 0xFFB0B0B0;
     /** Smallest visible sweep (degrees) of a reading above the minimum, and the width of the brighter cap at the end of the fill. */
     static final float FACE_MIN_SWEEP = 12f, FACE_CAP = 3.2f;
+    /**
+     * Dual ring faces (DialFace.insetRim) print a second circle inside the ring, at a radius of 97 to 111 on the 362 px face
+     * (VW, Audi and Minimal). The reading stays inside a circle of this radius there: the figure, its unit (beside it when short,
+     * else on a line of its own) and the MAX or state line.
+     */
+    static final float FACE_INSET = 90f;
 
     /** The colour moved towards white by amount (opaque). */
     private static int lighter(int argb, float amount) {
@@ -59,6 +65,11 @@ final class ThemeRing {
      * (art, ticks, scale numbers) is the standard dial and is not part of the scene.
      */
     static void buildFace(ThemeScene scene, ThemeData data, ThemePalette palette, ThemeData.Words words, float cx, float cy, float size) {
+        buildFace(scene, data, palette, words, cx, cy, size, false);
+    }
+
+    /** As above, on a dual ring face (inset true) the text stays inside the face's inner circle (insetReading). */
+    static void buildFace(ThemeScene scene, ThemeData data, ThemePalette palette, ThemeData.Words words, float cx, float cy, float size, boolean inset) {
         scene.reset();
         scene.roles(palette);
         float k = size / FACE_REF, outer = FACE_OUTER * k, w = FACE_WIDTH * k, rad = outer - w / 2f, inner = rad - w / 2f;
@@ -75,9 +86,20 @@ final class ThemeRing {
                 scene.arc(cx, cy, inner - 9f * k, inner - 4f * k, ThemeKit.ringAngle(ThemeKit.fraction(cell.idealLow, cell.min, cell.max)),
                     ThemeKit.ringAngle(ThemeKit.fraction(cell.idealHigh, cell.min, cell.max)), ThemePalette.OK);
             scene.radial(cx, cy, ThemeKit.ringAngle(ThemeKit.position(cell, cell.value)), inner - 13f * k, outer + 3f * k, 5f * k, ThemePalette.TEXT);
+            if (inset) {
+                insetReading(scene, cell.text, cell.unit, cell.tag, cell.tagColor != 0 ? cell.tagColor : FACE_MAX, cx, cy, k);
+                return;
+            }
             float unit = 26f * k;
             scene.numberUnit(cell.text, cell.unit, cx, cy + 20f * k, faceFigure(cell.text, cell.unit, unit, 85f * k, inner, k), unit, ThemeScene.CENTER, ThemePalette.TEXT, FACE_UNIT);
             if (!cell.tag.isEmpty()) scene.text(cell.tag, cx, cy + 66f * k, faceFit(cell.tag, 24f * k, 150f * k, k), ThemeScene.CENTER, cell.tagColor != 0 ? cell.tagColor : FACE_MAX);
+            return;
+        }
+        if (inset) {
+            // The unit is shown with the figure just above, so the MAX line keeps only the number.
+            boolean max = data.showMax && Double.isFinite(cell.mark) && !cell.note.isEmpty();
+            String line = max ? ThemeKit.up(words, "instrument.max") + " " + cell.note : cell.tag;
+            insetReading(scene, cell.text, cell.unit, line, max || cell.tagColor == 0 ? FACE_MAX : cell.tagColor, cx, cy, k);
             return;
         }
         // A long unit (L/100 km, kWh/100 km) gets a line of its own under the figure.
@@ -163,6 +185,39 @@ final class ThemeRing {
             scene.text(cell.minText, cx - 96f * k, cy + 116f * k, 24f * k, ThemeScene.CENTER, FACE_UNIT);
             scene.text(cell.maxText, cx + 96f * k, cy + 116f * k, 24f * k, ThemeScene.CENTER, FACE_UNIT);
         }
+    }
+
+    /**
+     * The reading inside the inner circle of a dual ring face: the figure with its unit beside it or on the line under it, and the
+     * MAX or state line, each as wide as the circle allows at its height (FACE_INSET, with a margin), so nothing crosses the printed circle.
+     */
+    private static void insetReading(ThemeScene scene, String text, String unit, String line, int lineColor, float cx, float cy, float k) {
+        float r = FACE_INSET * k, base = cy + 6f * k, size = 80f * k, unitSize = 26f * k;
+        // Heights are measured from the circle's centre: the unit's and the line's lowest point (descent) is their furthest edge.
+        // The widest the figure may be is set by its top edge (cap height about 0.72 of the size), the part furthest from the centre.
+        float room = chord(r, 0.72f * size - 6f * k) - 12f * k;
+        float figure = faceFit(text, size, room, k);
+        boolean hasUnit = unit != null && !unit.isEmpty();
+        // A short unit (V, %, degrees) stays beside the figure when that costs the figure at most a quarter of its size;
+        // a wider one (rpm, bar, L/100 km) goes on its own line under the figure, which keeps the figure large.
+        float beside = hasUnit ? faceFit(text, size, room - ThemeScene.width(unit, unitSize) - Math.max(4f, unitSize * 0.42f), k) : figure;
+        boolean inline = !hasUnit || beside >= 0.75f * figure;
+        float next;
+        if (inline) {
+            scene.numberUnit(text, hasUnit ? unit : "", cx, base, beside, unitSize, ThemeScene.CENTER, ThemePalette.TEXT, FACE_UNIT);
+            next = base + 44f * k;
+        } else {
+            scene.text(text, cx, base, figure, ThemeScene.CENTER, ThemePalette.TEXT);
+            scene.text(unit, cx, base + 34f * k, faceFit(unit, unitSize, chord(r, 40f * k + ThemeScene.DESCENT * unitSize) - 12f * k, k), ThemeScene.CENTER, FACE_UNIT);
+            next = base + 62f * k;
+        }
+        if (line != null && !line.isEmpty())
+            scene.text(line, cx, next, faceFit(line, 22f * k, chord(r, next - cy + ThemeScene.DESCENT * 22f * k) - 12f * k, k), ThemeScene.CENTER, lineColor);
+    }
+
+    /** Width of a circle of radius r at a distance dy from its centre. */
+    private static float chord(float r, float dy) {
+        return dy >= r ? 0f : 2f * (float) Math.sqrt(r * r - dy * dy);
     }
 
     /** ThemeKit.fitSize with the smallest size scaled with the face (16 px on the 362 px reference face), so a smaller face keeps its text inside the ring. */
