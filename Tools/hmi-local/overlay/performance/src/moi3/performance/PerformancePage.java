@@ -8,6 +8,7 @@ import moi3.i18n.HmiLanguage;
 import de.vw.mib.graphics.Graphics3D;
 import de.vw.mib.graphics.Rectangle;
 import de.vw.mib.graphics.Color;
+import de.vw.mib.graphics.font.layout.TextLayout;
 import de.vw.mib.graphics.image.Image;
 import de.vw.mib.graphics.image.ImageManager;
 import de.vw.mib.widgets.CarImage;
@@ -986,10 +987,26 @@ final class PerformancePage {
         void placeScaleLabels(int dialX,int centerY,int size){
             if(dialLabels==null)return;
             float centerX=dialX+size/2f,radius=DialStyles.labelRadius(ThemeRegistry.gauge(kind),size),radiusX=Math.max(0,DialStyles.labelRadiusX(ThemeRegistry.gauge(kind),size)-scaleRadiusXInset);int dy=Math.round(DialStyles.labelDy(ThemeRegistry.gauge(kind),size));boolean show=TileThemeSettings.showValues();
+            DialFace face=themeFace?TileThemeSettings.dialFace():DialFace.BLANK;
+            float rim=face.replacesOuterRim()&&!face.vectorFill()?size*0.49f:0;
             for(int i=0;i<dialLabels.length;i++){
+                TextArea label=dialLabels[i];
                 double angle=Math.toRadians(135+270*(i*4)/16.0);
-                dialLabels[i].set_x(Math.round(centerX+radiusX*(float)Math.cos(angle))-dialLabels[i].get_width()/2);dialLabels[i].set_y(Math.round(centerY+radius*(float)Math.sin(angle))-22+dy);
-                dialLabels[i].set_visible(show);
+                float cos=(float)Math.cos(angle),sin=(float)Math.sin(angle);
+                int x=Math.round(centerX+radiusX*cos),y=Math.round(centerY+radius*sin);
+                TextLayout layout=rim>0?label.getTextLayout():null;
+                if(layout!=null){
+                    // Nearest point of the digits to the printed rim, before the text baseline correction.
+                    float dx=Math.max(0,Math.abs(x-centerX)-(layout.getWidth()+1)/2);
+                    float dyText=Math.max(0,Math.abs(y-centerY)-label.get_font().getSize()*0.36f);
+                    float distance=(float)Math.hypot(dx,dyText);
+                    if(distance<rim){
+                        x+=Math.round((rim+4-distance)*cos);
+                        y+=Math.round((rim+4-distance)*sin);
+                    }
+                }
+                label.set_x(x-label.get_width()/2);label.set_y(y-22+dy);
+                label.set_visible(show);
             }
         }
 
@@ -1020,6 +1037,7 @@ final class PerformancePage {
                     }
                 }
             }
+            placeScaleLabels();
         }
 
         private void updateScaleLabels(VehicleReadings.Dial reading){

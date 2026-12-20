@@ -185,6 +185,7 @@ final class TileTheme {
                 changed = true;
             }
         }
+        item.placeScaleLabels();
         return changed;
     }
 
