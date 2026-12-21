@@ -7,11 +7,12 @@ final class GaugeExtrema {
     private GaugeExtrema(){}
     static double[] fractions(Map<?,?> feed,String gauge){
         String id="voltage".equals(gauge)?VehicleReadings.voltageSignal(feed):"gearbox_temp".equals(gauge)?"gearbox":"oil_temp".equals(gauge)?"oil":
-            "coolant_temp".equals(gauge)?"coolant":"boost".equals(gauge)?"sport.pressure":"power".equals(gauge)?"sport.power":
+            "coolant_temp".equals(gauge)?"coolant":"boost".equals(gauge)?"sport.pressure":"power".equals(gauge)?"sport.power":"engine_speed".equals(gauge)?"rpm":
             "outside_temp".equals(gauge)?"outside.temperature":"drive_torque".equals(gauge)?VehicleReadings.torqueSignal(feed):"generator_load".equals(gauge)?"generator.load":"steering".equals(gauge)?"steeringWheelAngle":"wheel_angle".equals(gauge)?"frontWheelAngle":"brake_pressure".equals(gauge)?"brakePressure":"accelerator".equals(gauge)?"acceleratorPosition":"soc".equals(gauge)?"soc":"electric".equals(gauge)?"elec":"yaw".equals(gauge)?"yaw":null;
         // Compass/ring altitude have no scalar axis; component extrema cannot describe a G-meter magnitude.
         if(id==null||VehicleReadings.usable(feed,id)==null||((gauge.equals("drive_torque")||gauge.equals("generator_load"))&&!"VALID".equals(field(feed,id+".state"))))return new double[]{Double.NaN,Double.NaN};
         if("voltage".equals(gauge)&&!VehicleReadings.dial(feed,1).valid)return new double[]{Double.NaN,Double.NaN};
+        if("engine_speed".equals(gauge)&&!VehicleReadings.dial(feed,VehicleReadings.ENGINE_SPEED).valid)return new double[]{Double.NaN,Double.NaN};
         return new double[]{fraction(feed,id,gauge,"minimum"),fraction(feed,id,gauge,"maximum")};
     }
     private static String field(Map<?,?> feed,String key){Object value=feed.get(key);return value instanceof String?(String)value:"";}
@@ -33,6 +34,7 @@ final class GaugeExtrema {
                 if(!(unit.equals("V")||unit.equals("?")||unit.isEmpty()))return Double.NaN;high=16;
             }else if(gauge.equals("boost")){if(!unit.equals("bar"))return Double.NaN;high=3;}
             else if(gauge.equals("power")){if(!unit.equals("kW"))return Double.NaN;high=300;}
+            else if(gauge.equals("engine_speed")){if(value<0)return Double.NaN;high=VehicleReadings.RPM_MAX;}
             else if(gauge.equals("steering")){if(!unit.equals("degree"))return Double.NaN;return Math.max(0,Math.min(1,(800-value)/1600));}
             else if(gauge.equals("wheel_angle")){if(!unit.equals("degree"))return Double.NaN;return Math.max(0,Math.min(1,(54-value)/108));}
             else if(gauge.equals("brake_pressure")){if(!unit.equals("bar")||value < -30||value > 276.6)return Double.NaN;high=300;}

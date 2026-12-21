@@ -7,13 +7,19 @@ final class VehicleSettings {
     static final int STOP_START=600,PROFILE=601,STOP_STATUS=602,PROFILE_STATUS=603,WELCOME=604,GOODBYE=605;
     static final int ALL_PROFILES=606,ALL_PROFILES_STATUS=607,LANE_ASSIST=608,LANE_STATUS=609;
     private VehicleSettings(){}
-    static boolean owns(int kind){return kind>=STOP_START&&kind<=LANE_STATUS;}
+    static boolean owns(int kind){return kind>=STOP_START&&kind<=LANE_STATUS||LifecycleSoundSettings.owns(kind);}
     static boolean information(int kind){return kind==STOP_STATUS||kind==PROFILE_STATUS||kind==ALL_PROFILES_STATUS||kind==LANE_STATUS;}
+    static boolean sound(int kind){return kind==WELCOME||kind==GOODBYE||LifecycleSoundSettings.owns(kind);}
+    static boolean soundsAvailable(){
+        try{Class.forName("moi3.sound.SoundModule");return true;}
+        catch(ClassNotFoundException absent){return false;}
+    }
     static int[] kinds(){
-        try{Class.forName("moi3.sound.SoundModule");return new int[]{STOP_START,STOP_STATUS,PROFILE,PROFILE_STATUS,LANE_ASSIST,LANE_STATUS,ALL_PROFILES,ALL_PROFILES_STATUS,WELCOME,GOODBYE};}
-        catch(ClassNotFoundException absent){return new int[]{STOP_START,STOP_STATUS,PROFILE,PROFILE_STATUS,LANE_ASSIST,LANE_STATUS,ALL_PROFILES,ALL_PROFILES_STATUS};}
+        if(soundsAvailable())return new int[]{STOP_START,STOP_STATUS,PROFILE,PROFILE_STATUS,LANE_ASSIST,LANE_STATUS,ALL_PROFILES,ALL_PROFILES_STATUS,WELCOME,LifecycleSoundSettings.WELCOME,GOODBYE,LifecycleSoundSettings.GOODBYE};
+        return new int[]{STOP_START,STOP_STATUS,PROFILE,PROFILE_STATUS,LANE_ASSIST,LANE_STATUS,ALL_PROFILES,ALL_PROFILES_STATUS};
     }
     static String label(int kind){
+        if(LifecycleSoundSettings.owns(kind))return LifecycleSoundSettings.label(kind);
         if(kind==STOP_START)return TileText.text("vehicle.stopStart");
         if(kind==LANE_ASSIST)return TileText.text("vehicle.rememberLaneAssist");
         if(kind==PROFILE)return TileText.text("vehicle.rememberProfile");

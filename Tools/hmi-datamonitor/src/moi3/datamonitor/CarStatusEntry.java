@@ -49,7 +49,7 @@ final class CarStatusEntry {
                     WidgetModel container=find(tab,"ContainerButton"+i);
                     WidgetModel button=container==null?null:find(container,"Button");
                     WidgetModel text=container==null?null:find(container,"TextArea");
-                    boolean owned=(hostedApp!=null&&registeredAction!=null)||(text instanceof TextAreaModel&&label.equals(((TextAreaModel)text).get_text()));
+                    boolean owned=hostedApp!=null?registeredAction!=null:text instanceof TextAreaModel&&label.equals(((TextAreaModel)text).get_text());
                     if(button!=null&&(owned||!button.is_visible())){slot=i;break;}
                 }
             }
@@ -75,7 +75,7 @@ final class CarStatusEntry {
             NativeCarScreenGate gate=CarScreens.gate(hostedApp);
             CioVisualizationService visuals=(CioVisualizationService)DataMonitor.service(CioVisualizationService.class.getName());
             stage="visualization";if(gate==null||visuals==null)return;
-            visualizationId=gate.menuVisualization(visuals,source.getVisualizationId(),menuIcon,label);
+            visualizationId=gate.menuVisualization(visuals,source.getVisualizationId(),menuIcon,()->label);
             if(visualizationId==0)return;
         }
         ContentInformationObject action=registeredAction;

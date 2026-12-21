@@ -117,9 +117,11 @@ public final class NativePerformance {
         }
     }
     private static String requestRevision="",creating="";
+    static boolean hasPendingTileWrites(){for(NativePerformanceAdapter adapter:adapters.values())if(adapter.hasPendingWrite())return true;return false;}
     static void tick(){
         CioDictionary dictionary=service(CioDictionary.class);if(dictionary!=null)refreshAvailability(dictionary.getCioIntents("CreateHostedApp","SEATTile"));
-        NativeTileMigration.tick();
+        DesktopCleanup.tick(dictionary);
+        if(!DesktopCleanup.active())NativeTileMigration.tick();
         for(NativePerformanceGate gate:new ArrayList<NativePerformanceGate>(gates.values()))gate.refresh();
         if(!Boolean.getBoolean("moi3.oncar")&&!expanded.isEmpty())diagnostics();
     }

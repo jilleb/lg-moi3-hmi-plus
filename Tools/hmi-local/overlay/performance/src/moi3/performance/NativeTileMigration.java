@@ -33,7 +33,9 @@ final class NativeTileMigration {
     private static HomescreenSeatApi api(){ASLClientAPIRegistry registry=service(ASLClientAPIRegistry.class);return registry==null?null:registry.getAPI(HomescreenSeatApi.class,0);}
     static String resetStatus(){return resetStatus;}
     static boolean resetting(){return "busy".equals(resetStatus);}
+    static boolean hasPendingWrite(){return writing;}
     static void resetCustomTiles(){
+        if(DesktopCleanup.active())return;
         if(resetting())return;
         if(writing){resetStatus="failed";return;}
         HomescreenSeatApi api=api();

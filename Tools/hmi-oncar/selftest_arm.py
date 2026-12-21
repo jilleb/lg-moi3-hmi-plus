@@ -62,7 +62,7 @@ def run(root, dump, release=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root',required=True,help='Existing prepared simulator runtime, read-only')
-    parser.add_argument('--dump',required=True)
+    parser.add_argument('--root',default='/tmp/moi3-hmi-probe/root',help='Existing prepared simulator runtime, read-only')
+    parser.add_argument('--dump',default='/mnt/c/Cupra Dump')
     parser.add_argument('--release',help='Validate an isolated split release without changing the default build')
     args=parser.parse_args();run(args.root,args.dump,args.release)

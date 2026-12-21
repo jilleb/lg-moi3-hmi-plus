@@ -32,6 +32,7 @@ public final class TileExtender {
     private static void state(String message){if(!message.equals(status)){status=message;System.err.println("[TILE EXTENDER] "+message);}}
     private static Object service(String name){ServiceReference ref=ServiceManager.bundleContext.getServiceReference(name);return ref==null?null:ServiceManager.bundleContext.getService(ref);}
     public static void tick()throws Exception{
+        if(moi3.performance.DesktopCleanup.active())return;
         boolean onCar=Boolean.getBoolean("moi3.oncar");
         HomeSkinFallback.refresh();
         Object desktop=service("de.vw.mib.desktop.DesktopManager");boolean layout=false;
@@ -66,6 +67,7 @@ public final class TileExtender {
     /** Driver distraction: the factory flag behind isNHTSASpeedLimitExceeded (isNHTSA_BlockingActive, id 421). Unknown state counts as not blocked. */
     static boolean blocked(){try{Object config=service("de.vw.mib.configuration.ConfigurationManager");return config!=null&&((Boolean)Class.forName("de.vw.mib.configuration.ConfigurationManager").getMethod("isFeatureFlagSet",int.class).invoke(config,421)).booleanValue();}catch(Exception failure){return false;}}
     static void edit(int slot){try{
+        if(moi3.performance.DesktopCleanup.active())return;
         System.err.println("[TILE EXTENDER] Opening tile editor for slot="+slot);if(slot>=6)DesktopLayout.expectThirdPageReturn();
         CioDictionary dictionary=(CioDictionary)service(CioDictionary.class.getName());CioFactory factory=(CioFactory)service(CioFactory.class.getName());CioDispatcher dispatcher=(CioDispatcher)service(CioDispatcher.class.getName());
         for(CioIntent intent:dictionary.getCioIntents("ShowTileEditionView"))dispatcher.dispatch(intent,factory.createActionParameters(intent).setInt("index",slot).finishActionParams());

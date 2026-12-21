@@ -54,10 +54,12 @@ public final class DataMonitor {
 
     private static final SignalBook live=new SignalBook(),demo=new SignalBook();
     private static final VehicleSources sources=new VehicleSources(live);
+    private static final RangeEnergySource rangeEnergy=new RangeEnergySource(live);
     private static final TileUnits tileUnits=new TileUnits();
     private static final TyreTemperatures tyreTemperatures=new TyreTemperatures(live);
     private static final PropulsionTemperatures propulsionTemperatures=new PropulsionTemperatures(live);
     private static final RsiVehicleSources rsiVehicle=new RsiVehicleSources(live);
+    private static final SampledDriveTorque sampledDriveTorque=new SampledDriveTorque(live);
     private static final AudioRpmSource audioRpm=new AudioRpmSource(live);
     private static final ScreenSignals screenSignals=new ScreenSignals(live);
     private static final ScreenNavigation screenNavigation=new ScreenNavigation(live);
@@ -168,8 +170,9 @@ public final class DataMonitor {
         rsiProbe.reconcile(probeVisible);
         Set<String> nativeDemand=SportSources.expand(TileFeed.demand());
         nativeDemand.retainAll(NATIVE_SOURCE_IDS);
-        sources.reconcile(nativeDemand);propulsionTemperatures.reconcile(TileFeed.demand());screenSignals.reconcile(TileFeed.demand());screenNavigation.reconcile(TileFeed.demand());
+        sources.reconcile(nativeDemand);rangeEnergy.reconcile(TileFeed.demand());propulsionTemperatures.reconcile(TileFeed.demand());screenSignals.reconcile(TileFeed.demand());screenNavigation.reconcile(TileFeed.demand());
         tyreTemperatures.reconcile(TileFeed.demand());rsiVehicle.reconcile(TileFeed.demand());
+        sampledDriveTorque.reconcile(TileFeed.demand(),VehicleSources.now());
         tileUnits.reconcile(!TileFeed.demand().isEmpty());
         Collection<Catalog.Entry> declarations=rows?browser.visibleEntries(live):logger.window(VehicleSources.now(),covered||externalVisible,homeUp);
         List<Catalog.Entry> apiEntries=new ArrayList<>();

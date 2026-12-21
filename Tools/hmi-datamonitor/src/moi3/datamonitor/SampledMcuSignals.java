@@ -33,11 +33,11 @@ final class SampledMcuSignals {
         if (!Boolean.getBoolean("moi3.oncar") || now < nextPoll || visible.stream().noneMatch(fields::containsKey)) return;
         nextPoll = now + 250;
         try {
-            if (!TelemetryFiles.trusted(DIRECTORY, 0040000, 0)
-                    || !TelemetryFiles.trusted(VALUE, 0100000, MAX_BYTES)) return;
-            if (boot == null) boot = TelemetryFiles.ascii(BOOT).trim();
-            String publication = TelemetryFiles.ascii(VALUE);
-            String uptime = TelemetryFiles.ascii(UPTIME);
+            if (!SampledDriveTorque.trusted(DIRECTORY, 0040000, 0)
+                    || !SampledDriveTorque.trusted(VALUE, 0100000, MAX_BYTES)) return;
+            if (boot == null) boot = SampledDriveTorque.ascii(BOOT).trim();
+            String publication = SampledDriveTorque.ascii(VALUE);
+            String uptime = SampledDriveTorque.ascii(UPTIME);
             long uptimeMs = (long) (Double.parseDouble(uptime.substring(0, uptime.indexOf(' '))) * 1000);
             accept(publication, boot, uptimeMs, now, visible);
         } catch (IOException | RuntimeException unavailable) {
@@ -56,6 +56,8 @@ final class SampledMcuSignals {
             String source = field == null ? null : Catalog.mcuSource(field, cells.length == 6 ? cells[5] : "");
             if ((cells.length != 5 && cells.length != 6) || source == null || samples.containsKey(cells[0])
                     || !cells[1].matches("[0-9]{1,20}") || !Catalog.mcuValueAccepted(cells[0], source, cells[2])) return false;
+            if (Catalog.NAVIGATION_WHEEL_CACHE.equals(source)
+                    && (!cells[1].matches("[0-9]{1,4}") || !cells[1].equals(cells[2]) || Integer.parseInt(cells[1]) > 1000)) return false;
             try {
                 long earliest = Long.parseLong(cells[3]);
                 long observed = Long.parseLong(cells[4]);
@@ -71,11 +73,16 @@ final class SampledMcuSignals {
             long age = uptime - sample.earliest + UPTIME_RESOLUTION_MS;
             if (age >= LIFETIME_MS) continue;
             Catalog.Entry field = fields.get(id);
-            book.define(id, field.name, sample.source);
+            book.defineMcuSource(id, field.name, sample.source);
             String unavailable = Catalog.mcuUnavailableReason(id, sample.raw, sample.scaled);
             String detail = Catalog.mcuSampleDetail(id, sample.raw, unavailable);
             long expiry = now + LIFETIME_MS - age;
-            book.recordMcuSample(id, unavailable == null ? sample.scaled : "--", field.type, detail, now - age, expiry);
+            if (Catalog.NAVIGATION_WHEEL_CACHE.equals(sample.source)) {
+                book.recordMcuCacheUntil(id, sample.scaled, field.type,
+                        detail + ". Source age and validity unverified.", now - age, expiry);
+            } else {
+                book.recordMcuSample(id, unavailable == null ? sample.scaled : "--", field.type, detail, now - age, expiry);
+            }
             lastObserved.put(id, sample.observed);
         }
         return true;

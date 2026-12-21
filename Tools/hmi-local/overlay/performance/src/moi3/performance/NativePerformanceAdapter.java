@@ -54,9 +54,10 @@ public final class NativePerformanceAdapter extends AbstractAppAdapter implement
     }
     static int normalize(int page){return page>=0&&page<3?page:0;}
     long identity(){return identity;}
+    boolean hasPendingWrite(){return writing;}
     void save(int selected){if(!supported())return;selected=spec.normalize(selected);if(page==selected)return;page=selected;write(selected,false);}
     private void write(final int value,boolean selection){
-        if(!supported())return;
+        if(!supported()||DesktopCleanup.active())return;
         HomescreenSeatApi api=api();if(api==null||!api.attributes().isHomescreenSeatValid()||identity==0)return;
         if(writing){pending=value;return;}
         TileContainerSeat.List list=api.attributes().getHomescreenSeat();if(list==null)return;

@@ -72,7 +72,9 @@ final class MonitorScreen extends Container {
             for(int c=0;c<8;c++)rows[r][c].set_text(values[c]);
             rows[r][3].set_colorForeground("VALID".equals(state)?Color.GREEN:"INVALID".equals(state)?Color.ORANGE:Color.YELLOW);
             if(r==selected) {
-                if(entry!=null)
+                if(entry!=null && s!=null && entry.replayField())
+                    selectedInfo=entry.name+" | "+s.source+" | "+s.flags;
+                else if(entry!=null)
                     selectedInfo=entry.name+" | "+entry.owner+" | "+entry.type+"\n"+entry.location+" | "+(s==null?"Declaration only; "+state:s.flags);
                 else if(s!=null)
                     selectedInfo=s.name+" | "+s.type+" | "+s.flags;

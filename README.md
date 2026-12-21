@@ -8,7 +8,7 @@ This beta brings together custom desktop instruments, Android Auto maps in the d
 
 [Download HMI+ from Releases](https://github.com/jilleb/lg-moi3-hmi-plus/releases) · [Explore the full feature gallery](FEATURES.MD) · [Build guide](BUILD.md) · [Extend HMI+](docs/EXTENDING.md) · [How vehicle data reaches the tiles](docs/VEHICLE-DATA.md)
 
-See the [v1.21 Beta release notes and USB53 source checks](docs/releases/usb53.md). The `v1.3` development source is based on the internal USB67 reference and subsequent tile presentation changes.
+This page describes v1.3 development. For installation, use the package and instructions on the [Releases page](https://github.com/jilleb/lg-moi3-hmi-plus/releases).
 
 ## Support the development of this repository
 
@@ -30,19 +30,32 @@ Support is limited to the SEAT/CUPRA configuration above. **Do not install this 
 
 **Use this software entirely at your own risk. Installing it will void your warranty.**
 
-## New in v1.21
+## New in v1.3
 
-- **Home tiles** now match all four factory skins. Switching skins keeps your chosen tiles and the page selected in each one.
-- **Visualizer** automatically follows the active media source and resumes when interrupted audio returns.
-- **HMI+ settings** are now at the bottom of **System settings**.
-- **Clear custom tile settings** under **HMI+ → Display & tiles** lets you start over. Confirming replaces HMI+ tiles with factory Car tiles and resets tile preferences.
-- **Android Auto** now ignores an unsupported navigation status that Google Maps can send while recalculating a route.
+USB70 introduced **Customization** and individual skin exports with editable PNGs. In USB69, **Start screen** and **Skin resources** open directly from HMI+, skin export covers the full resource folder, and sound controls are in **Vehicle preferences**.
+
+**Start screen and skin transfers** — Tap once and keep the USB stick connected until the result appears. The **USB71 internal build** shows a progress count alongside **Working…** when the total is known.
+
+- Open **System settings → HMI+ → Customization** to personalize the [start screen](FEATURES.MD#start-screen) or [edit one skin at a time](FEATURES.MD#skin-resources). HMI+ exports editable PNGs and rebuilds the selected skin on import.
+- Choose separate [welcome and goodbye sounds](FEATURES.MD#welcome-and-goodbye-sounds) from USB.
+- Choose **Standard**, **Ring** or **Bar** for your instruments.
+- Add **Launch timer**, **Signal Scope**, **Picture Frame** or **HMI Monitor** to Home.
+- Compare cluster speed with real vehicle speed, see instant consumption and check engine warm-up at a glance.
+- Choose kW or hp for power readings and select the speed source for Shift light and Launch timer.
+- Try **CarPlay cluster maps** on firmware 1989.
+- Use HMI+ in French, Romanian or Croatian.
+
+| Ring | Signal Scope | Picture Frame |
+| --- | --- | --- |
+| ![Ring boost gauge](images/theme-ring.png) | ![RPM and boost over 30 seconds](images/signal-scope.png) | ![CUPRA photo on Home](images/picture-frame.png) |
+
+[Explore the screenshots and settings](FEATURES.MD)
 
 ## What is included
 
 ### Custom desktop tiles
 
-Eight custom tile groups provide a choice of instrument pages across a desktop with **nine tile slots**. Use the factory tile picker to choose a group, swipe vertically through its pages, and swipe horizontally between Home pages. Tile selections are remembered.
+Twelve custom tile groups provide a choice of instrument pages across a desktop with **nine tile slots**. Use the factory tile picker to choose a group, swipe vertically through its pages, and swipe horizontally between Home pages. Tile selections are remembered.
 
 | Group | Included pages |
 | --- | --- |
@@ -51,7 +64,11 @@ Eight custom tile groups provide a choice of instrument pages across a desktop w
 | Tyres | Measured pressures, recommended targets, available wheel temperatures and tyre-pressure warnings around a car graphic. |
 | Electrical | Battery voltage, HV battery state of charge and Electric energy. |
 | Offroad | Altitude, steering-wheel angle, compass, yaw rate and front-wheel angle. |
-| Car | Fuel level, real vehicle speed, Torque, and four short-term/long-term primary/secondary consumption dials. |
+| Car | Fuel level, Speed, Real vehicle speed, Torque, Instant consumption and four trip consumption dials. |
+| Launch timer | 0–60, 0–100 and 80–120 km/h times with session bests. |
+| Signal Scope | A rolling graph of two vehicle readings over 10, 30, 60 or 120 seconds. |
+| Picture Frame | Photos and slideshows from the USB stick’s `HMI+/Pictures` folder. |
+| HMI Monitor | Head-unit uptime, processor load, memory and storage use. |
 | Time | An analog clock with hour, minute and seconds hands, and an optional title. |
 | Visualizer | Stereo VU meters and a segmented audio spectrum with peak hold. |
 
@@ -69,7 +86,9 @@ Eight custom tile groups provide a choice of instrument pages across a desktop w
 - Optional **Hide tile titles**.
 - **Yellow warning RPM** and **Red shift cue RPM** controls for Shift light. Changes apply immediately and are saved; no vehicle-specific warning thresholds are preset.
 
-### Android Auto and navigation
+### Navigation and vehicle displays
+
+- Experimental **CarPlay** cluster map on firmware **1989**. [How to start and end a session](FEATURES.MD#carplay-cluster-map).
 
 - Android Auto map projection in the **digital cockpit** and the **Home Navigation tile**, alongside the main Android Auto screen.
 - Independent native/Android Auto source selection for the cluster and Navigation tile.
@@ -82,7 +101,7 @@ Eight custom tile groups provide a choice of instrument pages across a desktop w
 - **Custom ambient RGB colour** in the factory Individual palette, with separate ambient/contour editing and matching vehicle previews.
 - **Disable start-stop**, **Remember driving profile** and **Remember lane assist**, where supported by the vehicle.
 - **Show all driving profiles (display only)** to expose additional HMI choices. This does not add unsupported vehicle capabilities.
-- Independent **Welcome sound** and **Goodbye sound** controls using factory tones.
+- Independent **Welcome sound** and **Goodbye sound** switches with factory or imported WAV files.
 
 ### Settings and language
 
@@ -90,12 +109,13 @@ Everything starts at **System settings → HMI+**:
 
 | Menu | What it contains |
 | --- | --- |
-| Display & tiles | Instrument appearance, title visibility, Shift light RPM thresholds and individual page visibility. |
+| Display & tiles | Themes, instrument settings, page visibility, Launch timer, Signal Scope and Picture Frame controls. |
 | Navigation & maps | Map sources, cluster-map placement and runtime controls. |
-| Vehicle preferences | Start-stop, driving-profile, Lane Assist memory and factory sound preferences. |
+| Vehicle preferences | Start-stop, driving profile and Lane Assist memory. |
+| Customization | Start screen, Skin resources and Welcome and goodbye sounds. |
 | Updates & information | USB update checks, percentage progress, automatic reboot, diagnostics export, rollback and uninstall. |
 
-HMI+ follows the factory interface language, with **English, Dutch, German, Spanish, Italian, Polish and Portuguese** included and English fallback for unsupported languages.
+HMI+ follows the factory interface language, with **English, Dutch, German, Spanish, Italian, Polish, Portuguese, French, Romanian and Croatian** included and English fallback for unsupported languages.
 
 ![HMI+ settings menu](images/hmi-home.png)
 
@@ -127,8 +147,6 @@ For an existing managed HMI+ installation, extract the complete newer package on
 Saved HMI+ preferences and compatible imported modules and ESD files are retained.
 
 ## Recovery
-
-After three unsuccessful HMI+ starts, automatic recovery starts the factory interface on the next attempt. Your settings and installed releases are kept.
 
 If HMI+ settings open, insert the complete USB package and select **Updates & information → Roll back HMI+**. This requires a previous installed release. Confirm, wait for success and reboot.
 
@@ -167,7 +185,6 @@ In case something else went wrong, feel free to create an issue.
 - [ ] Zoom on the cluster map with steering wheel controls.
 - [ ] Expand supported vehicle-data sources, including live Torque, Outside temperature and Generator load.
 - [ ] Add more useful clocks and dials as vehicle data becomes available.
-- [ ] Support custom welcome and goodbye sounds.
 
 ## Translation contributors
 

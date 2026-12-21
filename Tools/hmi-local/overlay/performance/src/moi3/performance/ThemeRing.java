@@ -406,7 +406,8 @@ final class ThemeRing {
         float r = outer / 1.12f, stroke = Math.max(10f, r * 0.24f), inner = r - stroke / 2f;
         float valueSize = r * 0.84f, unitSize = Math.max(20f, valueSize * 0.42f);
         float cellHeight = 2 * outer + captionGap + caption * (1f + ThemeScene.DESCENT);
-        float footer = data.footer.isEmpty() ? 0f : 30f;
+        // Reserve uptime's row before the first sample; otherwise all four rings jump when uptime appears.
+        float footer = 30f;
         float slack = Math.max(0f, (ThemeKit.BOTTOM - ThemeKit.TOP - footer) - (2 * cellHeight + rowGap));
         for (int i = 0; i < data.cellCount; i++) {
             ThemeData.Cell cell = data.cell(i);

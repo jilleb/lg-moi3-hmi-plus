@@ -7,15 +7,18 @@ The screenshots show the HMI interface with example readings.
 
 - [HMI+ settings](#hmi-settings)
 - [Custom desktop tiles](#custom-desktop-tiles)
+  - [Launch timer](#launch-timer) · [Signal Scope](#signal-scope) · [Picture Frame](#picture-frame) · [HMI Monitor](#hmi-monitor)
+  - [Tile themes](#tile-themes)
 - [Tile appearance and personalization](#tile-appearance-and-personalization)
 - [Full-screen vehicle instruments](#full-screen-vehicle-instruments)
-- [Android Auto and navigation](#android-auto-and-navigation)
+- [Android Auto and navigation](#android-auto-and-navigation) · [CarPlay cluster map](#carplay-cluster-map)
 - [Ambient lighting](#ambient-lighting)
 - [Disable start-stop](#disable-start-stop)
 - [Remember driving profile](#remember-driving-profile)
 - [Remember Lane Assist](#remember-lane-assist)
 - [Welcome and goodbye sounds](#welcome-and-goodbye-sounds)
-- [Automatic OEM startup recovery](#automatic-oem-startup-recovery)
+- [Start screen](#start-screen)
+- [Skin resources](#skin-resources)
 - [Language](#language)
 - [Work in progress](#work-in-progress)
 
@@ -23,20 +26,25 @@ The screenshots show the HMI interface with example readings.
 
 Open **HMI+** at the bottom of **System settings** to access the custom settings.
 
-![System settings with one HMI+ entry](images/system-settings.png)
+![HMI+ at the bottom of System settings, below Configuration wizard](images/system-settings.png)
 
 ![HMI+ settings categories](images/hmi-home.png)
 
+Choose **Customization** for **Start screen**, **Skin resources** and, when installed, **Welcome and goodbye sounds**.
+
+![Customization menu with all three options](images/hmi-transfers.png)
+
 | Category | Settings |
 | --- | --- |
-| Display & tiles | Tile backgrounds, dial faces, pointers, scale options, title visibility, Shift light RPM thresholds, page visibility and tile reset. |
+| Display & tiles | Themes, dial styling, power units, page visibility, Shift light, Launch timer, Signal Scope, Picture Frame and tile reset. |
 | Navigation & maps | Cluster map source and Navigation tile source together at the top, followed by cluster-map controls. |
-| Vehicle preferences | Disable start-stop, Remember driving profile, Remember lane assist, Show all driving profiles (display only), Welcome sound and Goodbye sound. |
+| Vehicle preferences | Disable start-stop, Remember driving profile, Remember lane assist, Show all driving profiles (display only). |
+| Customization | Start screen, Skin resources and Welcome and goodbye sounds. |
 | Updates & information | Installed/USB release and installation status, Check USB update, Install / update from USB, Export diagnostics to USB, Roll back HMI+, Uninstall HMI+ and Restart head unit. |
 
 The factory ambient-light editor and native factory controls retain their existing locations.
 
-Within a category, **Back** returns to HMI+; Back from HMI+ returns to System settings. Factory Screen settings remain separate.
+Use **Back** from a customization page to return to **Customization**, then again to return to **HMI+**.
 
 Updates show immediate feedback and percentage progress. After a successful update, a short notice appears before the head unit restarts automatically. **Restart head unit** is available when an operation requires a reboot.
 
@@ -54,11 +62,13 @@ To start over, open **System settings → HMI+ → Display & tiles → Clear cus
 
 The picker shows **Electrical** with its battery badge and **Car** with its car badge. Electrical includes Battery voltage, HV battery and Electric energy.
 
-Eight custom tile groups offer instruments, vehicle information and audio visualization. The comparison images illustrate selected pages; the tables list the full catalogue. On a fresh installation, **Torque**, **Power**, **Relative boost** and **Absolute boost** are hidden by default. Existing saved page-visibility choices take precedence; use **Display & tiles** to select these pages. Swipe vertically within a tile to change its page, and horizontally to move between Home pages. The expanded desktop supports **nine slots** across three banks. Custom tiles use the factory tile picker, hold-to-replace interaction, page indicators, entrance animations and saved tile selections.
+Twelve custom tile groups offer instruments, vehicle information and audio visualization. The comparison images illustrate selected pages; the tables list the full catalogue. On a fresh installation, **Torque**, **Power**, **Relative boost** and **Absolute boost** are hidden by default. Existing saved page-visibility choices take precedence; use **Display & tiles** to select these pages. Swipe vertically within a tile to change its page, and horizontally to move between Home pages. The expanded desktop supports **nine slots** across three banks. Custom tiles use the factory tile picker, hold-to-replace interaction, page indicators, entrance animations and saved tile selections.
 
 ### Temperatures
 
-**Temperature overview** combines gearbox oil, engine oil and coolant readings with segmented bars on one page, alongside the individual temperature gauges.
+**Temperature overview** combines gearbox oil, engine oil and coolant readings on one page. **Engine ready** follows engine oil temperature. Swipe vertically to see each temperature on its own gauge.
+
+![Ring theme with gearbox oil, engine oil, coolant and Engine ready](images/temperature-ring.png)
 
 ![Temperature tile pages: Gearbox oil temperature, Coolant temperature and Oil temperature](images/temperatures.png)
 
@@ -76,16 +86,22 @@ Eight custom tile groups offer instruments, vehicle information and audio visual
 | --- | --- |
 | Boost pressure | A pressure gauge in the selected factory pressure unit. **Not available on all cars.** |
 | G-meter | Lateral and longitudinal acceleration on a two-axis display. |
-| Power | A power gauge and numerical readout in kW. **Not available on all cars.** |
+| Power | A power gauge and numerical readout in kW or hp. **Not available on all cars.** |
 | Brake pressure | The reported brake pressure in the selected factory pressure unit. |
 | Accelerator position | Pedal position as a percentage. |
 | Relative boost | The engine service’s relative charging-air-pressure indication, in percent. **Not available on all cars.** |
-| Engine power | The engine service’s output-power indication, in kW. **Not available on all cars.** |
+| Engine power | The engine service’s output-power indication in kW or hp. **Not available on all cars.** |
 | Absolute boost | Absolute charging-air pressure reported by the engine service, in the selected factory pressure unit. **Not available on all cars.** |
 | Tachometer | An engine-speed gauge with a numerical RPM reading and a 6,500 RPM redline. |
 | Shift light | A progressive RPM bar with adjustable yellow warning and blinking red shift cue. |
 
+Choose **Power unit** under **Display & tiles** to switch between kilowatts (kW) and horsepower (hp).
+
 #### Shift light
+
+![Ring Shift light with speed and RPM](images/shift-ring.png)
+
+Under **Display & tiles → Shift light → Speed source**, choose **Speed** for the instrument cluster reading or **Real vehicle speed** for the vehicle-reported value.
 
 The **Shift light** Performance page combines a progressive RPM bar with a numerical engine-speed reading. At the configured yellow threshold, the tile changes to a yellow warning; at the red threshold, it shows a blinking red **SHIFT** cue.
 
@@ -137,12 +153,16 @@ The consumption dials show the vehicle-reported primary and secondary consumptio
 | Page | What it adds |
 | --- | --- |
 | Fuel level | Fuel and available battery levels shown as segmented bars with numerical readings. |
+| Speed | The speed shown in the instrument cluster. |
+| Instant consumption | Current consumption in the unit reported by the vehicle. |
 | Real vehicle speed | Vehicle-reported speed in km/h or mph, following the factory speed setting. |
 | Torque | Drivetrain torque, where available. Hidden by default on fresh installations. |
 | Short-term primary | Primary consumption for the short-term trip period. |
 | Short-term secondary | Secondary consumption for the short-term trip period, when reported. |
 | Long-term primary | Primary consumption for the long-term trip period. |
 | Long-term secondary | Secondary consumption for the long-term trip period, when reported. |
+
+![Instant consumption at 7.3 L/100 km](images/instant-consumption.png)
 
 ### Time
 
@@ -164,6 +184,36 @@ The tile combines live **stereo VU meters** with a **segmented spectrum and peak
 
 When playback data is unavailable, the VU meters rest at **−40 dBFS** and the spectrum stays at its baseline.
 
+### Launch timer
+
+Swipe between **0–60**, **0–100** and **80–120 km/h**. Select the page while parked and keep it visible throughout the run. Use a closed course.
+
+For a standing start, wait for **Ready** at a standstill. For 80–120 km/h, start below 80. Timing starts automatically as you cross the starting speed and stops at the target. A run ends after 30 seconds. **Best** shows the fastest time this session for that interval and speed source.
+
+Choose **Speed source** in **Display & tiles → Launch timer** to time runs using cluster speed or real vehicle speed.
+
+![Launch timer ready for 80–120 km/h](images/launch-timer.png)
+
+### Signal Scope
+
+Plot two readings together to see how they change over time. In **Display & tiles → Signal Scope**, choose **Signal 1**, **Signal 2** and a **Time window** of 10, 30, 60 or 120 seconds. The newest samples appear on the right.
+
+![Signal Scope showing RPM and boost pressure over 30 seconds](images/signal-scope.png)
+
+### Picture Frame
+
+Copy JPEG or PNG files to `HMI+/Pictures` on a USB stick and plug it into the car. Add **Picture Frame** from the Home tile picker.
+
+Swipe vertically to browse photos. Bring your hand near the screen to reveal play and pause. Pause to keep one photo on screen, or set **Time per photo** under **Display & tiles → Picture Frame** for a slideshow.
+
+![Picture Frame showing a CUPRA photo from USB](images/picture-frame.png)
+
+### HMI Monitor
+
+Check how long the head unit has been running and see CPU, memory, storage and HMI heap usage. The Standard theme shows CPU usage over the last 60 seconds.
+
+![Standard HMI Monitor with uptime, CPU history, memory, storage and HMI heap usage](images/hmi-monitor.png)
+
 ### Shared tile behavior
 
 | Feature | Description |
@@ -179,9 +229,19 @@ When playback data is unavailable, the VU meters rest at **−40 dBFS** and the 
 
 Custom tile appearance lives in **System settings → HMI+ → Display & tiles**. Appearance changes apply to the custom tiles without replacing their selected measurement or desktop position.
 
-![Display & tiles settings](images/desktop-settings.png)
+Use **Custom tile pages** to choose which pages appear when you swipe through each group.
 
-Individual page checkboxes appear below the appearance and Shift light controls. Enable **Shift light** here to include it in the Performance swipe sequence.
+### Tile themes
+
+Open **Display & tiles → Custom tile appearance → Tile theme**. **Standard** uses the familiar needle dial, **Ring** places the reading inside a circular scale and **Bar** uses a segmented strip. The same boost gauge is shown below with example readings.
+
+| Standard | Ring | Bar |
+| --- | --- | --- |
+| ![Standard boost dial](images/theme-standard.png) | ![Ring boost dial](images/theme-ring.png) | ![Bar boost gauge](images/theme-bar.png) |
+
+For Ring and Bar, **State colours** lets you choose **Traffic light** for colour-coded states or **Accent** to use your chosen accent for normal readings.
+
+![Custom tile appearance with Bar and Traffic light selected](images/theme-settings.png)
 
 ### Tile titles
 
@@ -267,6 +327,16 @@ Open **System settings → HMI+ → Navigation & maps**. **Cluster map source** 
 | Turn guidance | Shows phone navigation instructions in the factory cluster display. Availability depends on the navigation app. |
 | Arrival time and remaining distance | Shows ETA and remaining distance in the factory cluster fields with compatible navigation apps. |
 
+### CarPlay cluster map
+
+**Experimental · firmware 1989 only.** This option displays the iPhone map in the digital cockpit. Start while parked with the iPhone disconnected.
+
+1. Open **System settings → HMI+ → Navigation & maps → CarPlay map (experimental)**.
+2. Select **Start parked, phone disconnected**. Wait for **Connect iPhone**, then connect the phone.
+3. Choose **End trial** in the same menu to finish. Restarting the head unit also ends the session.
+
+![CarPlay map control in Navigation & maps before a session is available](images/carplay-settings.png)
+
 ## Ambient lighting
 
 ### Individual - Custom colour
@@ -315,22 +385,65 @@ This remembers the **main profile**, not the individual component settings or El
 
 ## Welcome and goodbye sounds
 
-![Lower Vehicle preferences rows with Welcome sound and Goodbye sound](images/vehicle-preferences-lower.png)
+Open **System settings → HMI+ → Customization → Welcome and goodbye sounds**. Each profile has two independent switches. **Welcome sound** plays when you switch the ignition on and is enabled by default. **Goodbye sound** plays when you switch it off and is off by default. Selecting a file leaves its switch unchanged.
 
-Two independent checkboxes in **System settings → HMI+ → Vehicle preferences** control **Welcome sound** and **Goodbye sound**. They use OEM profile preferences and factory tones. The tones play when switching the ignition on or off.
+![Welcome and goodbye sounds with separate playback switches and file choices](images/vehicle-preferences-lower.png)
 
-## Automatic OEM startup recovery
+1. Save one or both files as `HMI+/Sounds/welcome.wav` and `HMI+/Sounds/goodbye.wav` on USB. Use **uncompressed stereo PCM WAV, 48 kHz, 16-bit**, at most **15 seconds and 4 MiB** per file.
+2. Insert the USB stick. Open **Welcome sound file** or **Goodbye sound file** and choose **Import from USB**. Repeat for the other file if needed.
+3. Wait until each imported file shows **Custom** before removing the stick. Enable the corresponding switch to hear it at the next ignition change.
 
-After three unsuccessful HMI+ starts, automatic recovery starts the factory interface on the next attempt. Your settings and installed releases are kept.
+![Welcome sound file menu with Import from USB and Restore factory sound](images/sound-options.png)
+
+To undo one change, choose **Restore factory sound** in that file’s menu and wait for **Factory**. Custom sounds persist across restarts. Restoring stock startup or uninstalling HMI+ restores both originals.
+
+## Start screen
+
+> Tap **Export to USB** or **Import from USB** once. **Working…** appears immediately and the transfer controls become unavailable to prevent duplicate requests. When the total is known, the count shows completed items and total items (for example, **12/34**). Keep the USB stick connected and wait for the final result before removing it, retrying or rebooting.
+
+Open **System settings → HMI+ → Customization → Start screen** while parked. Insert a USB stick and choose **Export to USB**. Wait for completion, then save an untouched copy of the entire export on your computer.
+
+![Start screen export and import controls](images/startscreen.png)
+
+For the 1560 × 700 CUPRA display, open `HMI+/Startscreen/se/mqb37/sop2/1560X700/`. The folder names select the brand.
+
+| Folder | Artwork |
+| --- | --- |
+| `00_Style` | SEAT |
+| `01_Cupra` | CUPRA |
+
+Each folder contains 12 startup frames (`WELCOME_10_STEP1_01.png` through `_12.png`) and five transparent Beats overlays (`01_LOGO_BEATS_08.png` through `_12.png`). The sound-system setting determines whether the overlays appear near the bottom of the screen.
+
+1. Edit the existing images in your brand’s folder. Keep all 34 files, their exact names and original dimensions. Save non-interlaced **8-bit RGB or RGBA PNGs** and preserve overlay transparency. The sequence uses fixed timing and accepts PNG frames only.
+2. Reinsert the stick and choose **Import from USB** on the same screen. Missing or invalid images cancel the import without applying changes.
+3. Wait for success, then fully reboot the head unit. To restore the original artwork, repeat the import with the untouched export.
+
+## Skin resources
+
+> Tap **Export to USB** or **Import from USB** once. **Working…** appears immediately and the transfer controls become unavailable to prevent duplicate requests. When the total is known, the count shows completed items and total items (for example, **12/34**). Keep the USB stick connected and wait for the final result before removing it, retrying or rebooting.
+
+Open **System settings → HMI+ → Customization → Skin resources**. Use **Select skin** to choose one of the installed skins. The list depends on your unit. Changes to `skin0` can affect other skins because it contains shared artwork.
+
+![Select skin with skin2 highlighted](images/skin-selector.png)
+
+1. Choose **Export to USB** and wait for completion. For example, selecting `skin2` creates `HMI+/Resources/skin2/`. Back up that entire folder before editing.
+2. Edit existing PNGs in `images/` at their original dimensions. Keep every filename and folder in place. Leave `images/manifest.json` intact and keep the other exported files in their original formats.
+3. Reinsert the USB stick, select the **same skin** and choose **Import from USB**. HMI+ rebuilds `images.mcf` automatically and applies the changes to that skin only. Wait for success before fully rebooting the head unit.
+
+![Skin resources showing the USB folder for skin2](images/skin-resources.png)
+
+**Finding images** — The export uses recovered factory paths where available. Compiler-generated names appear under `_generated`. Images without a known name appear under `_by_id`, including on unrecognized skin variants. The manifest lists alternative names for the same image.
+
+**Keep the original export.** A custom skin can prevent the interface from starting even if its files pass the import checks. To revert while the menu is accessible, import the original folder and reboot. If you changed `skin2/viewhandler.jar`, restore the factory copy before updating HMI+.
 
 ## Language
 
-HMI+ follows the factory interface language. English, Dutch, German, Spanish, Italian, Polish and Portuguese translations are included. Unsupported languages and missing translations fall back to English; no separate HMI+ language selector is needed.
+HMI+ follows the factory interface language. English, Dutch, German, Spanish, Italian, Polish, Portuguese, French, Romanian and Croatian translations are included. Unsupported languages and missing translations fall back to English; no separate HMI+ language selector is needed.
 
 ## Work in progress
 
 - Torque readings are not available on every vehicle. Hide measurements your vehicle does not supply in **Display & tiles**.
-- Steering-wheel control of cluster-map zoom and custom welcome/goodbye audio remain planned.
+- Steering-wheel control of cluster-map zoom remains planned.
 
 ## Vehicle support and compatibility
 

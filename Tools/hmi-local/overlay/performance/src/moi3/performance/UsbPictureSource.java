@@ -35,7 +35,7 @@ import javax.imageio.stream.ImageInputStreamImpl;
 
 /** Read-only scan and bounded bitmap decoding for the Picture Frame tile. */
 final class UsbPictureSource {
-    static final String DIRECTORY = "HMI+ Pictures";
+    static final String DIRECTORY = "HMI+/Pictures";
     private static final long FILE_LIMIT = 24 * 1024 * 1024;
     private static final int MAX_WIDTH = 640;
     private static final int MAX_HEIGHT = 420;
@@ -90,7 +90,7 @@ final class UsbPictureSource {
     }
 
     private static void collect(Path directory, int port, int partition, TreeSet<Photo> photos) {
-        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!isPhotoDirectory(directory)) return;
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
             int scanned = 0;
             for (Path file : entries) {
@@ -106,6 +106,13 @@ final class UsbPictureSource {
         } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException unavailable) { }
     }
 
+    private static boolean isPhotoDirectory(Path directory) {
+        Path packageDirectory = directory.getParent();
+        return isPlainMount(packageDirectory.getParent())
+            && Files.isDirectory(packageDirectory, LinkOption.NOFOLLOW_LINKS)
+            && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS);
+    }
+
     private static boolean supportedName(Path file) {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         return !name.startsWith(".") && (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg"));
@@ -113,7 +120,7 @@ final class UsbPictureSource {
 
     static Bitmap decode(Photo photo) throws IOException {
         Path directory = photo.file.getParent();
-        if (!isPlainMount(directory.getParent()) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+        if (!isPhotoDirectory(directory)) {
             throw new IOException("Photo folder disappeared");
         }
         // Keep the opened file's identity and length fixed while the ImageIO reader seeks.

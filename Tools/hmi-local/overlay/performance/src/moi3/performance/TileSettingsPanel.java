@@ -42,7 +42,7 @@ final class TileSettingsPanel {
         rows[pages.length]=RESET_TILES;
         return rows;
     }
-    private static boolean toggle(int kind){return kind==VALUES||kind==MINMAX||kind==HIDE_TITLES||ClusterMapSettings.isBoolean(kind)||TilePageVisibility.owns(kind)||VehicleSettings.owns(kind)&&!VehicleSettings.information(kind);}
+    private static boolean toggle(int kind){return kind==VALUES||kind==MINMAX||kind==HIDE_TITLES||ClusterMapSettings.isBoolean(kind)||TilePageVisibility.owns(kind)||VehicleSettings.owns(kind)&&!VehicleSettings.information(kind)&&!LifecycleSoundSettings.owns(kind);}
     private static int subjectPage(int kind) {
         for(int i=0;i<TILE_SUBJECTS.length;i++)if(TILE_SUBJECTS[i]==kind)return FIRST_TILE_SUBPAGE+i;
         return -1;
@@ -51,6 +51,9 @@ final class TileSettingsPanel {
     private static String pageTitle(int page){return tileSubpage(page)?label(TILE_SUBJECTS[page-FIRST_TILE_SUBPAGE]):HmiPlusSettings.title(page);}
     private static boolean readOnly(int kind){return VehicleSettings.information(kind)||HmiPlusSettings.creditInformation(kind)||ToolboxSettings.information(kind);}
     private static int choiceCount(int kind){
+        if(AssetTransferSettings.isSelector(kind))return AssetTransferSettings.skinCount();
+        if(AssetTransferSettings.owns(kind))return 1;
+        if(LifecycleSoundSettings.owns(kind))return 3;
         if(kind==SCOPE_FIRST||kind==SCOPE_SECOND)return SignalScopePage.signalCount();
         if(kind==SCOPE_WINDOW)return TileThemeSettings.SCOPE_WINDOWS.length;
         if(kind==PHOTO_TIMER)return TileThemeSettings.PICTURE_SECONDS.length;
@@ -58,6 +61,9 @@ final class TileSettingsPanel {
         return ToolboxSettings.owns(kind)?1:ClusterMapSettings.owns(kind)?ClusterMapSettings.count(kind):choices(kind).length;
     }
     private static String choiceLabel(int kind,int index){
+        if(AssetTransferSettings.isSelector(kind))return AssetTransferSettings.skinLabel(index);
+        if(AssetTransferSettings.owns(kind))return AssetTransferSettings.value(kind);
+        if(LifecycleSoundSettings.owns(kind))return LifecycleSoundSettings.option(index);
         if(ToolboxSettings.owns(kind))return ToolboxSettings.value(kind);
         if(ClusterMapSettings.owns(kind))return ClusterMapSettings.option(kind,index);
         if(kind==SCOPE_FIRST||kind==SCOPE_SECOND)return SignalScopePage.signalLabel(index);
@@ -122,6 +128,7 @@ final class TileSettingsPanel {
         }
         for(int kind:ToolboxSettings.kinds()){Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);}
         for(int kind:HmiPlusSettings.kinds()){Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);}
+        for(int kind:AssetTransferSettings.kinds()){Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);}
         for(int kind:HmiPlusSettings.creditRows()){Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);}
         for(int kind:VehicleSettings.kinds()){Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);}
         state.original=list.getChildren();
@@ -182,7 +189,7 @@ final class TileSettingsPanel {
     static void tick(){NavTileMapBinding.tick();StartStopSettings.tick();for(State state:new ArrayList<State>(STATES.values()))if(state.live){
         if(state.active&&state.page==ClusterSettingsNavigation.EXPERT)state.syncExpert();
         // Keep the native list in place while polling values. Its row-height notifications handle reflow.
-        if(state.page==ClusterSettingsNavigation.TOOLBOX||state.page==ClusterSettingsNavigation.VEHICLE)state.syncValues();
+        if(state.page==ClusterSettingsNavigation.TOOLBOX||state.page==ClusterSettingsNavigation.VEHICLE||state.page==ClusterSettingsNavigation.SOUNDS||AssetTransferSettings.ownsPage(state.page))state.syncValues();
         state.syncUpdateOverlay();
         if(state.revision!=TileThemeSettings.revision()||state.clusterRevision!=ClusterMapSettings.revision()||state.languageRevision!=HmiLanguage.revision()
             ||!state.resetStatus.equals(NativeTileMigration.resetStatus()))state.refresh();
@@ -221,6 +228,8 @@ final class TileSettingsPanel {
         @Override public void deInit(){disposeDrawable(rectangle);rectangle=null;super.deInit();}
     }
     static int selected(int kind){
+        if(AssetTransferSettings.isSelector(kind))return AssetTransferSettings.skinIndex();
+        if(AssetTransferSettings.owns(kind)||LifecycleSoundSettings.owns(kind))return 0;
         if(ToolboxSettings.owns(kind))return 0;
         if(ClusterMapSettings.owns(kind))return ClusterMapSettings.selected(kind);
         if(kind==SCOPE_FIRST||kind==SCOPE_SECOND)return SignalScopePage.signalIndex(TileThemeSettings.scopeSignal(kind==SCOPE_FIRST));
@@ -235,6 +244,8 @@ final class TileSettingsPanel {
         return kind==DIAL?TileThemeSettings.dial():kind==BACKGROUND?TileBackgrounds.indexOf(TileThemeSettings.background()):kind==NEEDLE?TileThemeSettings.needle()-1:TileThemeSettings.ticks();
     }
     static void select(int kind,int index) {
+        if(AssetTransferSettings.isSelector(kind)){AssetTransferSettings.selectSkin(index);return;}
+        if(LifecycleSoundSettings.owns(kind)){LifecycleSoundSettings.select(kind,index);return;}
         if(ClusterMapSettings.owns(kind)){ClusterMapSettings.select(kind,index);return;}
         if(kind==SCOPE_FIRST||kind==SCOPE_SECOND){
             if(index>=0&&index<SignalScopePage.signalCount())TileThemeSettings.setScopeSignal(kind==SCOPE_FIRST,SignalScopePage.signalId(index));
@@ -252,6 +263,7 @@ final class TileSettingsPanel {
     private static String label(int kind){
         if(HmiPlusSettings.owns(kind)||HmiPlusSettings.creditInformation(kind))return HmiPlusSettings.label(kind);
         if(VehicleSettings.owns(kind))return VehicleSettings.label(kind);
+        if(AssetTransferSettings.owns(kind))return AssetTransferSettings.label(kind);
         if(ToolboxSettings.owns(kind))return ToolboxSettings.label(kind);
         if(kind==ShiftRpmSettings.HEADING||ShiftRpmSettings.owns(kind))return ShiftRpmSettings.label(kind);
         if(ClusterMapSettings.owns(kind))return ClusterMapSettings.shortLabel(kind);
@@ -360,6 +372,7 @@ final class TileSettingsPanel {
         final OutEventAdapter backListener=new OutEventAdapter(){public void outHMIEventFired(String event){
             if(!live||!"released".equals(event)||!categoryBack.is_visible())return;
             if(tileSubpage(page))showPage(ClusterSettingsNavigation.TILES);
+            else if(HmiPlusSettings.customizationChild(page))showPage(ClusterSettingsNavigation.CUSTOMIZATION);
             else if(page!=ClusterSettingsNavigation.EXPERT)showPage(ClusterSettingsNavigation.HOME);
             else if(expertMenu.back())syncExpert();
             else closeExpert();
@@ -393,10 +406,11 @@ final class TileSettingsPanel {
             if(kind==LAUNCH_SPEED)return page==subjectPage(LAUNCH);
             if(TilePageVisibility.owns(kind))return page==subjectPage(TilePageVisibility.HEADING);
             if(HmiPlusSettings.owns(kind)){
-                return page==(kind==HmiPlusSettings.NATIVE_NAVIGATION?ClusterSettingsNavigation.CLUSTER:ClusterSettingsNavigation.HOME);
+                return page==HmiPlusSettings.parent(kind);
             }
             if(HmiPlusSettings.creditInformation(kind))return page==ClusterSettingsNavigation.CREDITS;
-            if(VehicleSettings.owns(kind))return page==ClusterSettingsNavigation.VEHICLE&&(!VehicleSettings.information(kind)||VehicleSettings.showInformation(kind));
+            if(VehicleSettings.owns(kind))return page==(VehicleSettings.sound(kind)?ClusterSettingsNavigation.SOUNDS:ClusterSettingsNavigation.VEHICLE)&&(!VehicleSettings.information(kind)||VehicleSettings.showInformation(kind));
+            if(AssetTransferSettings.owns(kind))return page==AssetTransferSettings.page(kind);
             if(ToolboxSettings.owns(kind))return page==ClusterSettingsNavigation.TOOLBOX;
             if(ClusterMapSettings.owns(kind))return page==ClusterSettingsNavigation.CLUSTER;
             if(page!=subjectPage(APPEARANCE))return false;
@@ -437,6 +451,7 @@ final class TileSettingsPanel {
                 boolean category=custom&&next!=ClusterSettingsNavigation.HOME;
                 if(categoryBack!=null){nativeBack.set_visible(backVisible&&!category);categoryBack.set_visible(category);}
             }
+            if(AssetTransferSettings.ownsPage(next))syncValues();
             if(live&&next!=ClusterSettingsNavigation.EXPERT){list.invalidateList();list.setValue(0);}
             syncUpdateOverlay();
         }
@@ -480,7 +495,7 @@ final class TileSettingsPanel {
             WidgetModel donor;
             if(option)donor=optionDonor(popup);
             else if(toggle(kind))donor=toggle;
-            else if(kind==ClusterMapSettings.RESTART||ToolboxSettings.owns(kind)||HmiPlusSettings.owns(kind)||subjectPage(kind)>=0)donor=choice;
+            else if(kind==ClusterMapSettings.RESTART||ToolboxSettings.owns(kind)||AssetTransferSettings.owns(kind)&&!AssetTransferSettings.isSelector(kind)||HmiPlusSettings.owns(kind)||subjectPage(kind)>=0)donor=choice;
             else if(ClusterPixelControl.owns(kind)){external.put(popup,popup);donor=choice;}
             else {
                 DropDownModel drop=dropdowns.get(kind);
@@ -495,7 +510,7 @@ final class TileSettingsPanel {
                 }
                 external.put(popup,drop);donor=choice;
             }
-            if(kind==ClusterMapSettings.RESTART||ToolboxSettings.owns(kind)||HmiPlusSettings.owns(kind)||subjectPage(kind)>=0)NativeSettingsWidgets.copyAction(donor,row,"HMIPlus_Settings_"+kind);
+            if(kind==ClusterMapSettings.RESTART||ToolboxSettings.owns(kind)||AssetTransferSettings.owns(kind)&&!AssetTransferSettings.isSelector(kind)||HmiPlusSettings.owns(kind)||subjectPage(kind)>=0)NativeSettingsWidgets.copyAction(donor,row,"HMIPlus_Settings_"+kind);
             else NativeSettingsWidgets.copy(donor,row,external,"HMIPlus_Settings_"+kind+(option?"_Option":""),kind==ClusterMapSettings.STATUS);
             row.set_targetId(-1000-kind);
             row.control=new LocalListItemControl(option?row.optionCount():1);row.setListItemControl(row.control);
@@ -503,7 +518,7 @@ final class TileSettingsPanel {
             row.text=(TextAreaModel)NativeSettingsWidgets.find(row,option?"Label":"TextLabel");
             row.value=option||toggle(kind)?null:(TextAreaModel)NativeSettingsWidgets.find(row,"CurrentBrightness");
             if(row.button==null||row.text==null||(!option&&!toggle(kind)&&row.value==null))throw new IllegalStateException("Unsupported native row children");
-            if(ToolboxSettings.owns(kind)){
+            if(ToolboxSettings.owns(kind)||AssetTransferSettings.owns(kind)&&!AssetTransferSettings.isSelector(kind)){
                 WidgetModel arrow=NativeSettingsWidgets.find(row,"ArrowGlowContainer");if(arrow!=null)arrow.set_visible(false);
                 row.text.set_width(760);row.value.set_x(800);row.value.set_width(550);
                 row.value.set_lineBreakMode(TextAreaModel.LINEBREAKMODE_CHARACTER_ON_TRUNCATION);
@@ -606,8 +621,27 @@ final class TileSettingsPanel {
                 return;
             }
             if(VehicleSettings.owns(kind)){
+                if(LifecycleSoundSettings.owns(kind)){
+                    boolean available=LifecycleSoundSettings.enabled(kind);button.set_interactive(available);
+                    if(option){text.set_text(choiceLabel(kind,index));button.set_activated(index==0);}
+                    else{text.set_text(label(kind));value.set_text(LifecycleSoundSettings.value(kind));}
+                    return;
+                }
                 boolean available=VehicleSettings.available(kind);button.set_interactive(available);button.set_activated(VehicleSettings.checked(kind));
                 text.set_text(label(kind));set_alpha(available?255:110);return;
+            }
+            if(AssetTransferSettings.owns(kind)){
+                boolean enabled=AssetTransferSettings.enabled(kind);
+                if(AssetTransferSettings.isSelector(kind)&&option){
+                    int count=optionCount();
+                    if(control.getItemCount()!=count){control=new LocalListItemControl(count);setListItemControl(control);}
+                    text.set_text(choiceLabel(kind,index));button.set_activated(selected(kind)==index);
+                    button.set_interactive(enabled&&index<count);
+                }else{
+                    text.set_text(label(kind));value.set_text(AssetTransferSettings.value(kind));
+                    button.set_interactive(enabled);
+                }
+                return;
             }
             boolean toolbox=ToolboxSettings.owns(kind);
             boolean enabled=toolbox?ToolboxSettings.enabled(kind):ClusterMapSettings.enabled(kind);
@@ -650,8 +684,18 @@ final class TileSettingsPanel {
                 else state.showPage(HmiPlusSettings.destination(kind));
                 return;
             }
-            if(VehicleSettings.owns(kind)){if(state.live&&state.page==ClusterSettingsNavigation.VEHICLE){VehicleSettings.toggle(kind);state.syncValues();}return;}
+            if(VehicleSettings.owns(kind)){if(state.live&&state.active&&state.visibleOnPage(kind)){
+                if(LifecycleSoundSettings.owns(kind)){if(option)select(kind,index);}
+                else VehicleSettings.toggle(kind);
+                state.syncValues();}return;}
             long revision=TileThemeSettings.revision(),clusterRevision=ClusterMapSettings.revision();
+            if(AssetTransferSettings.owns(kind)){
+                if(state.live&&state.active&&state.visibleOnPage(kind)){
+                    if(AssetTransferSettings.isSelector(kind)){if(option)select(kind,index);}
+                    else AssetTransferSettings.action(kind);
+                }
+                state.syncValues();return;
+            }
             if(ToolboxSettings.owns(kind)){ToolboxSettings.action(kind);state.syncUpdateOverlay();state.syncValues();return;}
             if(kind==ClusterMapSettings.RESTART)select(kind,0);else if(option)select(kind,index);else if(kind==VALUES)TileThemeSettings.setShowValues(!TileThemeSettings.showValues());else if(kind==MINMAX)TileThemeSettings.setShowMinMax(!TileThemeSettings.showMinMax());else if(kind==HIDE_TITLES)TileThemeSettings.setHideTitles(!TileThemeSettings.hideTitles());else if(TilePageVisibility.owns(kind))TilePageVisibility.toggle(kind);else if(ClusterMapSettings.isBoolean(kind))ClusterMapSettings.toggle(kind);
             if(revision!=TileThemeSettings.revision()||clusterRevision!=ClusterMapSettings.revision())state.syncValues();

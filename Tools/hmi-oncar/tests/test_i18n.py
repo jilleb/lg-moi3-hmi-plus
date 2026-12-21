@@ -132,6 +132,18 @@ public final class LanguageProof {
         text("offroadmonitor", "instrument.compass", "Kompas");
         check("42%\\nProvjera".equals(HmiLanguage.format("tile-runtime", "updates.progress", "42", "Provjera")),
                 "localized progress format");
+        select("ru_RU");
+        text("tile-runtime", "settings.display", "Экран и плитки");
+        text("tile-runtime", "settings.customization", "Настройка оформления");
+        text("tile-runtime", "credits.russian", "alexeyvolodin · Перевод на русский");
+        text("sportmonitor", "menu", "Динамика");
+        text("offroadmonitor", "instrument.compass", "Компас");
+        text("ambient-rgb", "custom", "Свой цвет");
+        text("lifecycle-sound", "welcome", "Звук приветствия");
+        select("da_DK");
+        text("tile-runtime", "settings.display", "Skærm og fliser");
+        text("tile-runtime", "credits.danish", "Kvaek · Dansk oversættelse");
+        text("sportmonitor", "menu", "Ydelse");
         select("sv_SE");
         text("tile-runtime", "settings.vehicle", "Vehicle preferences");
         text("language-proof", "fallback", custom ? "My English" : "English");
@@ -149,7 +161,7 @@ class LanguageTest(unittest.TestCase):
         for module, directory in MODULES.items():
             with self.subTest(module=module):
                 resources = translations(directory, module)
-                for tag in ('de', 'en', 'es', 'fr', 'hr', 'it', 'nl', 'pl', 'pt', 'ro'):
+                for tag in ('da', 'de', 'en', 'es', 'fr', 'hr', 'it', 'nl', 'pl', 'pt', 'ro', 'ru'):
                     self.assertIn(f'moi3/{module}/i18n/{tag}.properties', resources)
 
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java') and all(jar.is_file() for jar in JARS),

@@ -33,7 +33,7 @@ public abstract class NativeCarScreenGate implements AppUIGate {
  protected NativeCarScreenGate(AppDefinition app,AppSystemServices system,StatemachineServices sm,CommonHmiServices common,String viewName){
   definition=app;statemachine=system.getEventDispatcher();appName=app.getAppName();this.viewName=viewName;menu=new CarScreenVisualization(appName);system.getCioVisualizationRegister().registerRelayService(definition,menu);CarScreens.register(appName,this);
  }
- public final long menuVisualization(CioVisualizationService source,long template,Image icon,String text){return menu.configure(source,template,icon,text);}
+ public final long menuVisualization(CioVisualizationService source,long template,Image icon,java.util.function.Supplier<String> text){return menu.configure(source,template,icon,text);}
  protected abstract Container createScreen(int width,int height);
  protected void screenHidden(){}
  public abstract void refresh();
