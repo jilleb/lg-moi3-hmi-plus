@@ -8,7 +8,7 @@ This is what we traced on the Cupra e-Hybrid with MOI3 H42.325.153. The firmware
 
 1. **Vehicle to head unit.** The vehicle gateway and head-unit MCU forward selected messages. The head unit decodes CAN payloads and BAP indications. Vehicle Ethernet has a separate receive path.
 2. **Head unit to factory HMI.** The firmware exposes decoded values through DSI callbacks, RSI services and ASL APIs. These interfaces carry data such as engine speed, temperatures, gear and tyre pressure, with units and availability flags where the source provides them.
-3. **Factory data to HMI+ tiles.** Data Monitor reads the selected values and makes them available through the read-only `TileFeed`. Visible tile pages request the signals they display. The tile applies the source's units and handles unavailable data. Some pages can keep the last valid value during a gap, using its original timestamp.
+3. **Factory data to HMI+ tiles.** Visible pages read vehicle values from the read-only `TileFeed`. Visible tile pages request the signals they display. The tile applies the source's units and handles unavailable data. Some pages can keep the last valid value during a gap, using its original timestamp.
 
 The diagram records the November trace. Green marks interfaces used by custom dials, blue marks separate capture paths, and dashed lines mark links that needed verification.
 
@@ -41,7 +41,7 @@ flowchart TD
         ASL["Factory application logic"]
         SCREEN["Factory screens"]
         INPUT["NativeTileSignals<br/>Normalized drive torque"]
-        FEED["DataMonitor → SignalBook → TileFeed<br/>Validity · units · freshness"]
+        FEED["SignalBook → TileFeed<br/>Validity · units · freshness"]
         TILES["Custom dials and tiles"]
 
         RSI_CLIENT & CALLBACK --> ASL
@@ -73,13 +73,13 @@ flowchart TD
 | **DSI** | The service interface connecting native providers to Java HMI code. Providers send typed updates to listeners. `DSICarVehicleStatesListener`, for example, receives vehicle-state objects with engine speed or gearbox oil temperature. An update can carry an availability or validity flag alongside the value. |
 | **ASL** | The factory Java application layer. Its client APIs expose values in a form that screens can use. Factory logic can take a DSI update and publish a narrower attribute such as `CarTires.CurrentRDKWheelPressures`. A tile can subscribe to that attribute and use the same units and wheel ordering as the factory UI. |
 | **RSI and VIWI** | The firmware's resource-based service interface and the web-style API used to expose those resources. Instead of a Java callback object, a client can read or subscribe to a named resource, such as the boardnet battery voltage indication. The Service Registry hosts and routes the service traffic. Native mappings choose which decoded values appear in each resource. |
-| **Data Monitor, SignalBook and TileFeed** | The HMI+ bridge. Data Monitor collects selected factory values, `SignalBook` records the readings and their state, and `TileFeed` gives a visible page a read-only snapshot of the exported signals. The tile chooses how to format or display each reading. |
+| **SignalBook and TileFeed** | The HMI+ bridge. `SignalBook` records the readings and their state, and `TileFeed` gives a visible page a read-only snapshot of the exported signals. The tile chooses how to format or display each reading. |
 
 A signal can reach the HMI through more than one interface. The path depends on where the firmware publishes it and which contract supplies the units and validity needed by the page. A retained MCU batch confirms what the head unit received during that sample. A service response confirms what that interface exposed. A live tile check verifies the complete display path.
 
 ## Three examples from the firmware
 
-- **Engine RPM via DSI.** Native code decodes the engine display-speed signal in `Motor_04`. The corresponding `DynamicVehicleInfoHighFrequent.engineSpeed` callback reaches the Java HMI, where Data Monitor can observe it and supply the Performance tile.
+- **Engine RPM via DSI.** Native code decodes the engine display-speed signal in `Motor_04`. The corresponding `DynamicVehicleInfoHighFrequent.engineSpeed` callback reaches the Java HMI, where the Performance tile can use it.
 - **Tyre pressure via DSI and ASL.** The native tyre-pressure processor decodes a BAP actual-pressure indication. The factory software passes it through `DSICarComfort.updateRDKTireDisplay`, then exposes the current wheel pressures through ASL `CarTires`. The HMI+ Tyres page uses that same attribute and formats each wheel in bar, psi or kPa according to the supplied unit.
 - **Battery readings via RSI.** The native RSI mapper takes 12 V boardnet voltage from `BEM_02.BEM_UBDM`. The high-voltage battery state of charge comes through a separate BAP `HybridChargeLevel` status and is reported as a percentage. These feed the Electrical and Energy displays respectively.
 
@@ -116,6 +116,6 @@ The tile feed carries the value, unit, validity and receipt time where available
 
 ## Where to find the tile wiring in this repository
 
-- **DSI and ASL sources.** [VehicleSources.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/VehicleSources.java)
-- **RSI subscriptions and decoding.** [RsiVehicleSources.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/RsiVehicleSources.java) · [RsiVehicleDecoder.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/RsiVehicleDecoder.java)
-- **Read-only feed and display formatting.** [TileFeed.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/TileFeed.java) · [VehicleReadings.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/VehicleReadings.java) · [Extending HMI+](EXTENDING.md)
+- [LiveTileSource.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/LiveTileSource.java) connects visible tiles to vehicle readings.
+- [VehicleReadings.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/VehicleReadings.java) handles display values and units.
+- [Extending HMI+](EXTENDING.md) explains how to add a page and check its behaviour.

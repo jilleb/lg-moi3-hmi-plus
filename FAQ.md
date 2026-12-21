@@ -6,7 +6,7 @@ The confirmed configuration is a SEAT or CUPRA with an **LG MOI3** head unit, pl
 
 ## Does Apple CarPlay support maps in the digital cockpit?
 
-HMI+ adds cockpit map projection for **Android Auto**. CarPlay cockpit maps are still awaiting device testing. Check the [release notes](https://github.com/jilleb/lg-moi3-hmi-plus/releases) for updates.
+On firmware **1989**, open **System settings → HMI+ → Navigation & maps → CarPlay map (experimental)** while parked with the iPhone disconnected. Follow the [CarPlay instructions](FEATURES.MD#carplay-cluster-map).
 
 ## Can you support Android mirroring on the cluster?
 
@@ -14,11 +14,11 @@ I can but I won't.
 
 ## Why don't Google Maps or Waze show a full map in my digital cockpit?
 
-Open **System settings → HMI+ → Navigation & maps** and set **Cluster map source** to **Android Auto**. The Home Navigation tile has its own source setting. The navigation app on your phone must supply a secondary map to display in the cockpit. Waze supplies an ETA card there and in the Home Navigation tile. Cockpit projection is limited to navigation. See [Android Auto and navigation](README.md#android-auto-and-navigation).
+Open **System settings → HMI+ → Navigation & maps** and set **Cluster map source** to **Android Auto**. The Home Navigation tile has its own source setting. The navigation app on your phone must supply a secondary map to display in the cockpit. Waze supplies an ETA card there and in the Home Navigation tile. Cockpit projection is limited to navigation. See [Android Auto and navigation](FEATURES.MD#android-auto-and-navigation).
 
 ## Why does my Android Auto cockpit map disconnect?
 
-Reconnect Android Auto if the cockpit map drops out. The v1.21 Beta fix handles a specific Google Maps route recalculation message. If disconnects recur, include the navigation app, when the drop happens, and whether reconnecting restores the map. See [Known issues](README.md#known-issues).
+Reconnect Android Auto if the cockpit map drops out. If disconnects recur, include the navigation app, when the drop happens, and whether reconnecting restores the map. See [Known issues](README.md#known-issues).
 
 ## Which ZIP should I download, and how do I install or update it?
 
@@ -30,15 +30,15 @@ Check `HMI+/result.txt` on the USB stick for the HMI+ installation result. The f
 
 ## What can I do about black, missing or clipped Home tiles?
 
-v1.21 Beta fixed a factory skin issue that could hide tiles on some Home pages. If the problem persists on the current release, include the skin name and Home page number when you report it. To reset your layouts, use **System settings → HMI+ → Display & tiles → Clear custom tile settings**. This replaces HMI+ tiles with factory Car tiles and resets tile preferences. See [New in v1.21](README.md#new-in-v121).
+If the problem persists on the current release, include the skin name and Home page number when you report it. To reset your layouts, use **System settings → HMI+ → Display & tiles → Clear custom tile settings**. This replaces HMI+ tiles with factory Car tiles and resets tile preferences. See [Custom desktop tiles](FEATURES.MD#custom-desktop-tiles).
 
 ## Can I roll back or remove HMI+?
 
-If you have a previous release installed, **Roll back HMI+** is available under **System settings → HMI+ → Updates & information**. The [recovery instructions](README.md#recovery) cover automatic factory startup recovery and USB recovery if HMI+ settings are unavailable. [Full uninstall](README.md#uninstalling) takes two runs with a full infotainment reboot between them.
+If you have a previous release installed, **Roll back HMI+** is available under **System settings → HMI+ → Updates & information**. The [recovery instructions](README.md#recovery) cover temporary factory startup from USB and rollback if HMI+ settings are unavailable. [Full uninstall](README.md#uninstalling) takes two runs with a full infotainment reboot between them.
 
 ## Can HMI+ remember Lane Assist, start-stop or my driving profile?
 
-v1.21 Beta includes **Remember lane assist**, **Disable start-stop** and **Remember driving profile** under **System settings → HMI+ → Vehicle preferences**. Availability depends on the vehicle. Lane Assist memory saves the existing on/off preference. See [Lighting and vehicle preferences](README.md#lighting-and-vehicle-preferences).
+You can find **Remember lane assist**, **Disable start-stop** and **Remember driving profile** under **System settings → HMI+ → Vehicle preferences**. Availability depends on the vehicle. Lane Assist memory saves the existing on/off preference. See [Lighting and vehicle preferences](README.md#lighting-and-vehicle-preferences).
 
 ## Can you disable &lt;safety related feature&gt;?
 

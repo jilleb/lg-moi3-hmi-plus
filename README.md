@@ -8,7 +8,7 @@ This beta brings together custom desktop instruments, Android Auto maps in the d
 
 [Download HMI+ from Releases](https://github.com/jilleb/lg-moi3-hmi-plus/releases) · [Explore the full feature gallery](FEATURES.MD) · [Build guide](BUILD.md) · [Extend HMI+](docs/EXTENDING.md) · [How vehicle data reaches the tiles](docs/VEHICLE-DATA.md)
 
-This page describes v1.3 development. For installation, use the package and instructions on the [Releases page](https://github.com/jilleb/lg-moi3-hmi-plus/releases).
+**HMI+ is free and is not for sale.** This guide covers v1.3 development. Download the installer from [GitHub Releases](https://github.com/jilleb/lg-moi3-hmi-plus/releases).
 
 ## Support the development of this repository
 
@@ -32,10 +32,6 @@ Support is limited to the SEAT/CUPRA configuration above. **Do not install this 
 
 ## New in v1.3
 
-USB70 introduced **Customization** and individual skin exports with editable PNGs. In USB69, **Start screen** and **Skin resources** open directly from HMI+, skin export covers the full resource folder, and sound controls are in **Vehicle preferences**.
-
-**Start screen and skin transfers** — Tap once and keep the USB stick connected until the result appears. The **USB71 internal build** shows a progress count alongside **Working…** when the total is known.
-
 - Open **System settings → HMI+ → Customization** to personalize the [start screen](FEATURES.MD#start-screen) or [edit one skin at a time](FEATURES.MD#skin-resources). HMI+ exports editable PNGs and rebuilds the selected skin on import.
 - Choose separate [welcome and goodbye sounds](FEATURES.MD#welcome-and-goodbye-sounds) from USB.
 - Choose **Standard**, **Ring** or **Bar** for your instruments.
@@ -43,7 +39,7 @@ USB70 introduced **Customization** and individual skin exports with editable PNG
 - Compare cluster speed with real vehicle speed, see instant consumption and check engine warm-up at a glance.
 - Choose kW or hp for power readings and select the speed source for Shift light and Launch timer.
 - Try **CarPlay cluster maps** on firmware 1989.
-- Use HMI+ in French, Romanian or Croatian.
+- HMI+ now supports [12 languages](#supported-languages), including Danish and Russian.
 
 | Ring | Signal Scope | Picture Frame |
 | --- | --- | --- |
@@ -55,7 +51,9 @@ USB70 introduced **Customization** and individual skin exports with editable PNG
 
 ### Custom desktop tiles
 
-Twelve custom tile groups provide a choice of instrument pages across a desktop with **nine tile slots**. Use the factory tile picker to choose a group, swipe vertically through its pages, and swipe horizontally between Home pages. Tile selections are remembered.
+Choose from [12 tile groups and 41 pages](FEATURES.MD#custom-desktop-tiles) across **nine Home slots**. Use the factory tile picker to choose a group, swipe vertically through its pages, and swipe horizontally between Home pages. HMI+ remembers your selections.
+
+To start over, choose **System settings → HMI+ → Display & tiles → Clear custom tile settings**. Confirming replaces custom tiles with factory Car tiles and resets tile preferences.
 
 | Group | Included pages |
 | --- | --- |
@@ -64,7 +62,7 @@ Twelve custom tile groups provide a choice of instrument pages across a desktop 
 | Tyres | Measured pressures, recommended targets, available wheel temperatures and tyre-pressure warnings around a car graphic. |
 | Electrical | Battery voltage, HV battery state of charge and Electric energy. |
 | Offroad | Altitude, steering-wheel angle, compass, yaw rate and front-wheel angle. |
-| Car | Fuel level, Speed, Real vehicle speed, Torque, Instant consumption and four trip consumption dials. |
+| Car | Fuel level, Speed, Real vehicle speed, Torque, Instant consumption and short- and long-term fuel and battery consumption. |
 | Launch timer | 0–60, 0–100 and 80–120 km/h times with session bests. |
 | Signal Scope | A rolling graph of two vehicle readings over 10, 30, 60 or 120 seconds. |
 | Picture Frame | Photos and slideshows from the USB stick’s `HMI+/Pictures` folder. |
@@ -79,7 +77,6 @@ Twelve custom tile groups provide a choice of instrument pages across a desktop 
 ### Instrument personalization
 
 - Selectable tile backgrounds and **19 dial faces**.
-- Regular pointer or **Fill arc** presentation. The Time clock hands keep their analog shape regardless of this setting.
 - Orange, Red, White, Blue, Cupra, **Ambient** or **Drive profile** pointer colour. Match your lighting or selected driving profile.
 - Standard, Fine or Minimal tick density.
 - Independent scale-number and observed min/max indicator controls.
@@ -103,9 +100,11 @@ Twelve custom tile groups provide a choice of instrument pages across a desktop 
 - **Show all driving profiles (display only)** to expose additional HMI choices. This does not add unsupported vehicle capabilities.
 - Independent **Welcome sound** and **Goodbye sound** switches with factory or imported WAV files.
 
-### Settings and language
+### HMI+ settings
 
-Everything starts at **System settings → HMI+**:
+Scroll to the bottom of **System settings** and select **HMI+**.
+
+![HMI+ settings menu](images/hmi-home.png)
 
 | Menu | What it contains |
 | --- | --- |
@@ -115,44 +114,58 @@ Everything starts at **System settings → HMI+**:
 | Customization | Start screen, Skin resources and Welcome and goodbye sounds. |
 | Updates & information | USB update checks, percentage progress, automatic reboot, diagnostics export, rollback and uninstall. |
 
-HMI+ follows the factory interface language, with **English, Dutch, German, Spanish, Italian, Polish, Portuguese, French, Romanian and Croatian** included and English fallback for unsupported languages.
+### Supported languages
 
-![HMI+ settings menu](images/hmi-home.png)
+HMI+ uses the language selected in **System settings → Language**. HMI+ supports **12 languages** — Croatian, Danish, Dutch, English, French, German, Italian, Polish, Portuguese, Romanian, Russian and Spanish.
+
+If a translation is unavailable, HMI+ displays the text in English.
 
 See [FEATURES.MD](FEATURES.MD) for the detailed descriptions and screenshot gallery.
 
+## USB folders and customization
+
+| USB folder | Contents |
+| --- | --- |
+| `HMI+/Pictures/` | JPEG or PNG photos for Picture Frame |
+| `HMI+/Sounds/` | `welcome.wav` and `goodbye.wav` |
+| `HMI+/Startscreen/` | Exported startup images |
+| `HMI+/Resources/skinN/` | Selected skin, editable images and manifest |
+
+**Back up the complete export before editing.** A custom skin can prevent the interface from starting. Keep filenames, image dimensions and the manifest intact. If you changed `skin2/viewhandler.jar`, restore the factory copy before updating HMI+.
+
+Under **System settings → HMI+ → Customization**, tap the transfer action once. **Working…** and a file count show progress when available. Leave the USB connected until the final result appears. Fully reboot after a successful artwork import.
+
 ## Installation
 
-**Do the entire installation while stationary, with the engine off. Keep the infotainment powered on.**
+**Park with the engine off, disconnect your phone and keep the infotainment powered throughout installation, updates and recovery.**
 
-1. Prepare a USB stick formatted as **FAT32**.
-2. Download and unzip the complete installation package. Copy **all extracted files and folders to the root of the USB stick**, not inside an extra folder. `Data`, `Meta`, `fix_hw_partnumber.sh` and `HMI+` must sit side by side at the root.
-3. Plug the USB stick into the car's infotainment USB port.
-4. **Hold the MENU button** to open the service menu.
-5. Open **Software update/versions**. After confirming, the unit will reboot to the red engineering menu. Confirm and resume a couple of times to install the package.
-6. Wait for the process to finish. Do not remove the USB stick or switch off the infotainment during installation. 
-7. **Reboot the infotainment unit after successful installation**. This will be done automatically after installing.
-8. Open **System settings → HMI+** and check the new menus and tiles
-9. In case your car has no sound/phone/Full Link after the reboot, just power down the car, open and close the door, and turn the car on again. This is a known issue with the LG MOI3, and is not caused by HMI+. It sometimes happens after reboots.
-10. If you want to be sure the installation went right, check `HMI+/result.txt` on the USB for a successful HMI+ result; the factory update screen alone does not confirm it.
+1. Extract the complete release ZIP to the root of a **FAT32** USB stick. Check that `Data`, `Meta`, `fix_hw_partnumber.sh` and `HMI+` sit side by side.
+2. Insert the USB stick, hold **MENU** and select **Software update/versions**. Follow the prompts in the red engineering menu to start or resume installation.
+3. Leave the USB connected until installation finishes. Check `HMI+/result.txt` for success. The factory update screen alone cannot confirm the HMI+ result.
+4. Allow one full infotainment reboot after installation. If the unit does not restart automatically, reboot it manually. Open **System settings → HMI+**.
 
 Keep the complete USB package for updates and recovery.
 
 ## Updating
 
-Stay stationary with the engine off, keep the infotainment powered.
+Extract the newer release to a FAT32 USB stick and insert it. Open **System settings → HMI+ → Updates & information → Check USB update**. Review the package, choose **Install / update from USB** and confirm. Wait for success and the automatic restart. Reboot manually only if prompted.
 
-For an existing managed HMI+ installation, extract the complete newer package onto a FAT32 USB stick, then open **System settings → HMI+ → Updates & information → Check USB update**. Review the detected package, select **Install / update from USB**, and confirm when prompted. Wait for success, and reboot the infotainment. In case you have doubts about the installation, check `HMI+/result.txt`.
-
-Saved HMI+ preferences and compatible imported modules and ESD files are retained.
+The updater clears obsolete releases and backups to free space. It keeps your preferences, compatible modules and ESD files, the rollback release and the current recovery backup.
 
 ## Recovery
 
-If HMI+ settings open, insert the complete USB package and select **Updates & information → Roll back HMI+**. This requires a previous installed release. Confirm, wait for success and reboot.
+**Temporarily start the factory interface**
 
-If HMI+ settings do not open, edit `HMI+/action.txt` on the USB to contain `rollback` or `restore-stock`, then run the USB package through **hold MENU → Software installation**. Check `HMI+/result.txt` and reboot after success. `restore-stock` restores factory startup while retaining HMI+ files and backups. This route requires the factory software-installation menu to remain accessible.
+1. Create `HMI_PLUS_RECOVERY.txt` at the USB root with only `START_FACTORY_HMI` inside.
+2. With the phone disconnected, insert the stick and fully reboot the infotainment.
+3. Remove the stick and fully reboot to return to HMI+. Delete the marker file before reusing the stick for installation.
 
-For troubleshooting, use **Export diagnostics to USB** in **Updates & information**. Keep the exported logs and `HMI+/result.txt` when reporting a problem. Change `action.txt` back to `install` before reusing the USB for an installation or update.
+**Roll back or restore factory startup**
+
+- If HMI+ opens, insert the complete USB package and select **Updates & information → Roll back HMI+**. This requires a previous release.
+- If HMI+ cannot open, set `HMI+/action.txt` to `rollback` for the previous release or `restore-stock` for factory startup with HMI+ files and backups retained. Run the USB software installation from the MENU service screen.
+
+Check `HMI+/result.txt` and reboot after success. Reset `action.txt` to `install` before updating again. For troubleshooting, use **Updates & information → Export diagnostics to USB** and keep the logs and result file.
 
 ## Uninstalling
 
@@ -171,22 +184,24 @@ Full removal takes **two runs, separated by a full infotainment reboot**. Stay s
 - **Vehicle data varies by car.** Engine type, equipment, coding and other vehicle modules affect which readings reach the infotainment system. Missing data can show `--`; hide unavailable pages in **Display & tiles**.
 - **Measured tyre pressures require Direct TPMS.** Indirect tyre monitoring does not provide per-wheel pressure readings. A compatible Direct TPMS retrofit is needed where it was not factory fitted.
 - **The second navigation map depends on the navigation app.** HMI+ cannot show a cluster map that the app does not supply.
-- **Firmware support:** 1988 and 1989 are confirmed compatible.
 - **Use the USB release as shipped.** Modified packages, including files changed by AI tools, are unsupported. Reproduce problems with a fresh extraction of the official ZIP before reporting them.
-
-- **Cluster maps can occasionally disconnect**, particularly with an unstable connection or repeated car reboots. If you reconnect your Android Auto connection, the connection will work again.
+- **Cluster maps can occasionally disconnect**, particularly with an unstable connection or repeated car reboots. Try reconnecting Android Auto.
 - **Waze shows an ETA card on the cluster and Navigation tile.** This is hardcoded into Waze and cannot be fixed by this repository.
-- **Phone and Full Link may be unavailable immediately after a reboot.** This is a known MOI3 issue, not caused by HMI+. Shut down the car, open and close the door, then start the car again. This usually restores Phone and Full Link.
+- **Audio, Phone and Full Link may be unavailable immediately after a reboot.** This is a known LG MOI3 issue. Shut down the car, open and close the door, then start the car again. This usually restores these functions.
 
 In case something else went wrong, feel free to create an issue.
 
 ## TODO
 
-- [ ] Zoom on the cluster map with steering wheel controls.
 - [ ] Expand supported vehicle-data sources, including live Torque, Outside temperature and Generator load.
 - [ ] Add more useful clocks and dials as vehicle data becomes available.
 
 ## Translation contributors
 
-- Polish: [Fistacho](https://github.com/Fistacho).
-- Portuguese: [pedrocampota](https://github.com/pedrocampota).
+| Language | Contributor |
+| --- | --- |
+| Danish | [Kvaek](https://github.com/Kvaek) |
+| French | [tallaabdoul4](https://github.com/tallaabdoul4) |
+| Polish | [Fistacho](https://github.com/Fistacho) |
+| Portuguese | [pedrocampota](https://github.com/pedrocampota) |
+| Russian | [alexeyvolodin](https://github.com/alexeyvolodin) |

@@ -1,15 +1,12 @@
 # HMI+ feature gallery
 
-Here's a visual overview of the custom HMI work, which is currently mostly Seat/Cupra specific.
-The screenshots show the HMI interface with example readings.
+HMI+ adds custom Home tiles, navigation options and vehicle preferences to **LG MOI3 systems in SEAT and CUPRA vehicles**. The screenshots use example readings. Available data depends on your vehicle.
 
 ## Contents
 
-- [HMI+ settings](#hmi-settings)
+- [HMI+ settings](#hmi-settings) · [Updates and recovery](#updates-and-recovery)
 - [Custom desktop tiles](#custom-desktop-tiles)
-  - [Launch timer](#launch-timer) · [Signal Scope](#signal-scope) · [Picture Frame](#picture-frame) · [HMI Monitor](#hmi-monitor)
-  - [Tile themes](#tile-themes)
-- [Tile appearance and personalization](#tile-appearance-and-personalization)
+- [Tile appearance and personalization](#tile-appearance-and-personalization) · [Tile themes](#tile-themes)
 - [Full-screen vehicle instruments](#full-screen-vehicle-instruments)
 - [Android Auto and navigation](#android-auto-and-navigation) · [CarPlay cluster map](#carplay-cluster-map)
 - [Ambient lighting](#ambient-lighting)
@@ -19,8 +16,8 @@ The screenshots show the HMI interface with example readings.
 - [Welcome and goodbye sounds](#welcome-and-goodbye-sounds)
 - [Start screen](#start-screen)
 - [Skin resources](#skin-resources)
-- [Language](#language)
-- [Work in progress](#work-in-progress)
+- [Supported languages](#supported-languages)
+- [Vehicle support and compatibility](#vehicle-support-and-compatibility)
 
 ## HMI+ settings
 
@@ -40,29 +37,47 @@ Choose **Customization** for **Start screen**, **Skin resources** and, when inst
 | Navigation & maps | Cluster map source and Navigation tile source together at the top, followed by cluster-map controls. |
 | Vehicle preferences | Disable start-stop, Remember driving profile, Remember lane assist, Show all driving profiles (display only). |
 | Customization | Start screen, Skin resources and Welcome and goodbye sounds. |
-| Updates & information | Installed/USB release and installation status, Check USB update, Install / update from USB, Export diagnostics to USB, Roll back HMI+, Uninstall HMI+ and Restart head unit. |
+| Updates & information | Installation status, USB updates, diagnostics, rollback, uninstall and restart. |
 
-The factory ambient-light editor and native factory controls retain their existing locations.
+### Updates and recovery
 
-Use **Back** from a customization page to return to **Customization**, then again to return to **HMI+**.
+With the car parked and the engine off, insert the prepared USB stick. Open **System settings → HMI+ → Updates & information**.
 
-Updates show immediate feedback and percentage progress. After a successful update, a short notice appears before the head unit restarts automatically. **Restart head unit** is available when an operation requires a reboot.
+- **Check USB update** shows the available package. Select **Install / update from USB** and confirm. Keep the system powered and the USB connected until the update finishes. Wait for the automatic restart. Use **Restart head unit** if prompted.
+- **Export diagnostics to USB** saves logs for troubleshooting.
+- **Roll back HMI+** returns to the previous installation when one is available.
+- **Uninstall HMI+** restores factory startup. Full removal requires a second USB run after a full reboot.
 
-![Update progress overlay](images/updates-progress.png)
+If HMI+ cannot open, follow the [USB recovery instructions](README.md#recovery). See [full uninstall](README.md#uninstalling) for both removal steps.
 
-![Restart head unit after an update requires a reboot](images/updates-restart.png)
+![Updates and information with diagnostics, rollback, uninstall and restart controls](images/updates-restart.png)
 
 ## Custom desktop tiles
 
-Home tiles match the active factory skin. You can switch between all four skins without losing your tile layout or the page selected in each tile.
+Choose from **12 groups and 41 pages**. Home has three screens with three tile slots each.
 
-To start over, open **System settings → HMI+ → Display & tiles → Clear custom tile settings**. Confirming replaces HMI+ tiles with factory **Car** tiles and resets your tile preferences.
+1. Press and hold a Home tile, then choose a group from the picker.
+2. Swipe up or down on the tile to change its page. Swipe left or right to move between Home screens. HMI+ remembers the layout and selected pages across all four factory skins.
+3. Open **System settings → HMI+ → Display & tiles → Custom tile pages** to choose which pages appear. Hiding every page in a group removes that group from the picker.
 
-![The six original custom tile picker groups before Time was added](images/tile-groups.png)
+**Torque**, **Power**, **Relative boost** and **Absolute boost** start hidden on a fresh installation. Updates keep your saved choices. If a reading stays at `--`, your car may not supply it.
 
-The picker shows **Electrical** with its battery badge and **Car** with its car badge. Electrical includes Battery voltage, HV battery and Electric energy.
+| Tile group | Pages | What you can see |
+| --- | ---: | --- |
+| [Performance](#performance) | 10 | Boost, acceleration, power, braking, pedal position, RPM and Shift light |
+| [Temperatures](#temperatures) | 4 | Three temperature gauges and a combined warm-up overview |
+| [Offroad](#offroad) | 5 | Altitude, steering angle, compass, yaw rate and wheel angle |
+| [Tyres](#tyres) | 1 | Pressure, target and temperature for each wheel |
+| [Electrical](#electrical) | 3 | Battery voltage, high-voltage battery charge and electric energy |
+| [Car](#car) | 9 | Fuel level, two speed readings, torque and five consumption readings |
+| [Time](#time) | 1 | Analog clock |
+| [Visualizer](#visualizer) | 2 | Stereo VU meters and audio spectrum |
+| [Launch timer](#launch-timer) | 3 | 0–60, 0–100 and 80–120 km/h |
+| [Signal Scope](#signal-scope) | 1 | Two live readings on a shared timeline |
+| [Picture Frame](#picture-frame) | 1 | A USB photo or slideshow |
+| [HMI Monitor](#hmi-monitor) | 1 | Uptime, CPU history, memory and storage |
 
-Twelve custom tile groups offer instruments, vehicle information and audio visualization. The comparison images illustrate selected pages; the tables list the full catalogue. On a fresh installation, **Torque**, **Power**, **Relative boost** and **Absolute boost** are hidden by default. Existing saved page-visibility choices take precedence; use **Display & tiles** to select these pages. Swipe vertically within a tile to change its page, and horizontally to move between Home pages. The expanded desktop supports **nine slots** across three banks. Custom tiles use the factory tile picker, hold-to-replace interaction, page indicators, entrance animations and saved tile selections.
+To start over, open **Display & tiles → Clear custom tile settings**. Confirming replaces HMI+ tiles with factory **Car** tiles and resets tile preferences.
 
 ### Temperatures
 
@@ -77,6 +92,7 @@ Twelve custom tile groups offer instruments, vehicle information and audio visua
 | Gearbox oil temperature | A gearbox oil temperature gauge. |
 | Coolant temperature | A coolant temperature gauge. |
 | Oil temperature | An engine oil temperature gauge. |
+| Temperature overview | Gearbox oil, engine oil and coolant together, with an engine warm-up indicator. |
 
 ### Performance
 
@@ -135,20 +151,17 @@ The teal Electrical group combines **Battery voltage**, **HV battery** and **Ele
 
 ![Battery voltage tile](images/electrical.png)
 
-**Battery voltage** displays the 12 V electrical-system reading as a gauge and numerical value.
-
 ![Electrical tile pages: HV battery and Electric energy](images/energy.png)
 
 | Page | What it adds |
 | --- | --- |
+| Battery voltage | The 12 V system voltage. The last valid reading stays visible during brief gaps. |
 | HV battery | High-voltage battery state of charge as a percentage. |
 | Electric energy | The reported electrical power or consumption, retaining its actual unit: kW or kWh/100 km. |
 
 ### Car
 
-The **Car** group uses a navy badge and provides the vehicle information pages below.
-
-The consumption dials show the vehicle-reported primary and secondary consumption for short-term and long-term trip periods, retaining the supplied units.
+Use **Speed** to match the instrument cluster or **Real vehicle speed** for the vehicle-reported value. The consumption pages use the units supplied by the car.
 
 | Page | What it adds |
 | --- | --- |
@@ -157,10 +170,10 @@ The consumption dials show the vehicle-reported primary and secondary consumptio
 | Instant consumption | Current consumption in the unit reported by the vehicle. |
 | Real vehicle speed | Vehicle-reported speed in km/h or mph, following the factory speed setting. |
 | Torque | Drivetrain torque, where available. Hidden by default on fresh installations. |
-| Short-term primary | Primary consumption for the short-term trip period. |
-| Short-term secondary | Secondary consumption for the short-term trip period, when reported. |
-| Long-term primary | Primary consumption for the long-term trip period. |
-| Long-term secondary | Secondary consumption for the long-term trip period, when reported. |
+| Short-term fuel | Average fuel consumption for the short-term trip, when available. |
+| Short-term battery | Average battery consumption for the short-term trip, when available. |
+| Long-term fuel | Average fuel consumption for the long-term trip, when available. |
+| Long-term battery | Average battery consumption for the long-term trip, when available. |
 
 ![Instant consumption at 7.3 L/100 km](images/instant-consumption.png)
 
@@ -180,7 +193,7 @@ The **Analog clock** displays the infotainment system’s local time with hour, 
 
 Choose **Visualizer** in the HMI+ tile picker. Play music as usual through CarPlay, Bluetooth or USB. Visualizer automatically follows the active source when the head unit provides audio.
 
-The tile combines live **stereo VU meters** with a **segmented spectrum and peak hold**, using the selected HMI+ accent colour. On first view, the meters sweep and the spectrum animates in a wave from left to right.
+Swipe vertically between **Audio VU** for live stereo levels and **Audio spectrum** for 12 frequency bands with peak hold. Both pages use the HMI+ accent colour. On first view, the meters sweep and the spectrum animates in a wave from left to right.
 
 When playback data is unavailable, the VU meters rest at **−40 dBFS** and the spectrum stays at its baseline.
 
@@ -202,7 +215,7 @@ Plot two readings together to see how they change over time. In **Display & tile
 
 ### Picture Frame
 
-Copy JPEG or PNG files to `HMI+/Pictures` on a USB stick and plug it into the car. Add **Picture Frame** from the Home tile picker.
+Copy JPEG or PNG files to `HMI+/Pictures` on a USB stick and plug it into the car. Add **Picture Frame** from the Home tile picker. The full USB package includes a sample HMI+ title card.
 
 Swipe vertically to browse photos. Bring your hand near the screen to reveal play and pause. Pause to keep one photo on screen, or set **Time per photo** under **Display & tiles → Picture Frame** for a slideshow.
 
@@ -227,7 +240,7 @@ Check how long the head unit has been running and see CPU, memory, storage and H
 
 ## Tile appearance and personalization
 
-Custom tile appearance lives in **System settings → HMI+ → Display & tiles**. Appearance changes apply to the custom tiles without replacing their selected measurement or desktop position.
+Open **System settings → HMI+ → Display & tiles → Custom tile appearance**. Changing the appearance keeps your tile layout and selected readings.
 
 Use **Custom tile pages** to choose which pages appear when you swipe through each group.
 
@@ -251,13 +264,7 @@ For Ring and Bar, **State colours** lets you choose **Traffic light** for colour
 
 ![All backgrounds: Near black, Steel blue, Black, Dark purple, Blue waves, Green, Copper, Dark blue, Charcoal, Slate blue, Carbon fibre and Cupra](images/backgrounds.png)
 
-All backgrounds are currently using factory standard backgrounds, except for Full Black, Carbon fibre and Cupra which are custom made.
-
-### Pointer type
-
-**System settings → HMI+ → Display & tiles → Custom tile appearance → Pointer type** offers **Pointer** (the default) and **Fill arc**. Fill arc fills the dial up to the current reading using the selected pointer colour. Steering-style gauges fill outward from zero; compass and G-meter indicators retain their existing presentation. The selection is saved across restarts.
-
-![Pointer and Fill arc at the same illustrative battery-voltage reading](images/pointer-types.png)
+Choose **Background** to change the artwork behind the entire tile. **Black**, **Carbon fibre** and **Cupra** sit alongside the factory backgrounds.
 
 ### Selectable dial faces
 
@@ -267,7 +274,7 @@ The current selector contains **19 choices**: **Audi**, **Audi chrome**, **Audi 
 
 **Black tint** adds a translucent dark fill, allowing the tile background to show through. **Monitor gray** uses a solid dark-gray fill. **Blank** leaves the dial without additional face artwork. The other choices offer metallic rims, gloss, texture or dual-ring designs.
 
-The comparison below shows all 19 choices with the **regular pointer**, identical readings and the same tile background so the faces remain visible.
+The comparison uses the same reading and background for all 19 faces.
 
 ![All 19 dial-face options with regular pointers, labeled with their selector names](images/dial-faces.png)
 
@@ -279,7 +286,7 @@ Scroll the selector to reach all options.
 
 **Ambient** follows the factory lighting colour, including named themes and custom colours. **Drive profile** follows the selected driving profile: Sport is orange, CUPRA/Race red, Individual purple, Comfort/Normal white, and Offroad/Allroad yellow.
 
-![Fixed pointer colours and Ambient examples for a factory preset, custom RGB and Fill arc](images/pointer-colours.png)
+![Fixed pointer colours and Ambient examples for a factory preset and custom RGB](images/pointer-colours.png)
 
 The Ambient examples use a simulated 1.5 bar boost reading.
 
@@ -436,19 +443,19 @@ Open **System settings → HMI+ → Customization → Skin resources**. Use **Se
 
 **Keep the original export.** A custom skin can prevent the interface from starting even if its files pass the import checks. To revert while the menu is accessible, import the original folder and reboot. If you changed `skin2/viewhandler.jar`, restore the factory copy before updating HMI+.
 
-## Language
+## Supported languages
 
-HMI+ follows the factory interface language. English, Dutch, German, Spanish, Italian, Polish, Portuguese, French, Romanian and Croatian translations are included. Unsupported languages and missing translations fall back to English; no separate HMI+ language selector is needed.
+HMI+ uses the language selected in **System settings → Language**. HMI+ supports **12 languages** — Croatian, Danish, Dutch, English, French, German, Italian, Polish, Portuguese, Romanian, Russian and Spanish.
 
-## Work in progress
-
-- Torque readings are not available on every vehicle. Hide measurements your vehicle does not supply in **Display & tiles**.
-- Steering-wheel control of cluster-map zoom remains planned.
+If a translation is unavailable, HMI+ displays the text in English.
 
 ## Vehicle support and compatibility
+
+HMI+ supports **SEAT and CUPRA LG MOI3** units on `MQB37_SE_HIGH_EU` with HMI `H42.325.153` and firmware **1988 or 1989**. The experimental CarPlay cluster map requires **1989**. Volkswagen, Škoda and Audi use different interfaces.
 
 - **Vehicle data varies by car.** Engine type, equipment, coding and other vehicle modules affect which readings reach the infotainment system. Missing data can show `--`; hide unavailable pages in **Display & tiles**.
 - **Measured tyre pressures require Direct TPMS.** Indirect tyre monitoring does not provide per-wheel pressure readings. A compatible Direct TPMS retrofit is needed where it was not factory fitted.
 - **The second navigation map depends on the navigation app.** HMI+ cannot show a cluster map that the app does not supply.
-- **Firmware support:** 1988 and 1989 are confirmed compatible.
-- **Use the USB release as shipped.** Modified packages, including files changed by AI tools, are unsupported. Reproduce problems with a fresh extraction of the official ZIP before reporting them.
+- **Waze** displays its own ETA card on the cluster and Navigation tile. HMI+ cannot hide it.
+
+See [Known issues](README.md#known-issues) for connection and restart troubleshooting.

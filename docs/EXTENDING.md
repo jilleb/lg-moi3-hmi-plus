@@ -1,6 +1,6 @@
 # Extending HMI+
 
-Start with the matching reference package and supplier JARs from the [build guide](../BUILD.md). Use the existing tile runtime for Home pages, Data Monitor for vehicle data, and the HMI+ module loader for Java entry points.
+Start with the matching reference package and supplier JARs from the [build guide](../BUILD.md). Use the existing tile runtime for Home pages, the read-only tile feed for vehicle data, and the HMI+ module loader for Java entry points.
 
 ## Create a Home tile page or family
 
@@ -20,28 +20,17 @@ Build the native view and page masters before framework initialization. Let the 
 
 Check the availability policy in `PerformanceExtension` when adding a picker family. A release can carry a feature JAR and still hide its family from the picker. Use the active skin profile from `HostedTileSkin` for native resources and verify the family on each supported skin. [PerformanceExtension.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/PerformanceExtension.java) · [HostedTileSkin.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/HostedTileSkin.java)
 
-Check the picker, vertical page swipes, horizontal Home swipes, all supported slots, and restoration across restart. In the simulator, exercise valid readings, unavailable values, unit changes and leaving or covering Home. Confirm that the page releases its signal demand when it is hidden.
+Check the picker, vertical page swipes, horizontal Home swipes and restoration across restarts. Exercise all nine slots, especially the outer edges, in **Standard**, **Ring** and **Bar**. Check title visibility, long labels, units and min/max markers. Run the [translation check](../BUILD.md#check-translations) before packaging. In the simulator, exercise valid readings, unavailable values, unit changes and leaving or covering Home. Confirm that the page releases its signal demand when it is hidden.
 
 ## Read vehicle data from RSI
 
 RSI data arrives as resources containing named records. For a new signal, establish the service, collection, record name, value field, observed unit, and conditions under which the value is valid. Start with a comparable entry in the decoder. A declared resource can be absent or return a placeholder on a particular vehicle. [RsiVehicleDecoder.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/RsiVehicleDecoder.java)
 
-### Observe a record with Signal Test
-
-In a simulator configured with `moi3.local.root`, put a UTF-8 `moi3-signal-test.conf` under that root's `tmp/` directory. Open **Car → Performance → Signal test** in a build that includes Signal Test. This example observes the existing boardnet voltage indication.
-
-```text
-# rsi <service> <collection> <record name> <value field> <unit field>
-rsi energystorage valueIndications boardnetBatteryVoltageIndication currentValue unit
-```
-
-Check the raw value, unit, receipts and status before choosing a display conversion. A receipt shows that the resource answered. A valid sample also has to pass the signal's checks. Signal Test uses read and subscribe operations while the view is visible. Simulator results verify the wiring. Confirm live delivery separately on the supported configuration. [VehicleSignalProbe.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/VehicleSignalProbe.java)
-
 ### Wire a reading into a tile
 
-1. Reuse an existing feed ID if it already represents the same measurement. For example, `boardnet.voltage` is a scalar from `energystorage/valueIndications` named `boardnetBatteryVoltageIndication`, with expected unit `V`. [RsiVehicleDecoder.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/RsiVehicleDecoder.java)
-2. For a new RSI reading, add a decoder spec and the same ID to the `TileFeed` allowlist. Add the signal to the page's demand and read the resulting feed through `LiveTileSource`. Data Monitor reconciles demand with `RsiVehicleSources`, which performs an initial read, subscribes while the reading is needed, and unsubscribes when demand ends. An initial read arriving late cannot replace a newer subscription update. [TileFeed.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/TileFeed.java) · [DataMonitor.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/DataMonitor.java) · [RsiVehicleSources.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/RsiVehicleSources.java) · [LiveTileSource.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/LiveTileSource.java)
-3. Keep subscriptions in Data Monitor and value rendering in the tile. Use the decoder's finite-value, state, range and unit checks, and keep the feed's validity and freshness information. Test a genuine zero, a missing record, an unexpected unit, a special state and a disconnected or hidden view. Reuse the reader's existing last-known-value policy where it applies. [SignalBook.java](../Tools/hmi-datamonitor/src/moi3/datamonitor/SignalBook.java) · [VehicleReadings.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/VehicleReadings.java)
+1. Check the [vehicle data guide](VEHICLE-DATA.md) for a suitable reading. Reuse an existing identifier only if its meaning and units match.
+2. Request the reading while the page is visible. Use [LiveTileSource.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/LiveTileSource.java) for the value and [VehicleReadings.java](../Tools/hmi-local/overlay/performance/src/moi3/performance/VehicleReadings.java) for display conventions.
+3. Preserve the source timestamp and validity. A late initial read must never overwrite a newer update. Test valid zero, missing and stale readings, unexpected units, out-of-range values and leaving the page.
 
 ## Build and check an injectable Java module
 
@@ -72,13 +61,13 @@ PYTHONPATH="$PWD/Tools/hmi-oncar" python3 -B - "$MAIN" <<'PY' > "$WORK/example.m
 import sys
 from module_tools import manifest, sha
 
-sys.stdout.write(manifest({
+sys.stdout.buffer.write(manifest({
     "Manifest-Version": "1.0",
     "Moi3-Module-Id": "developer-example",
     "Moi3-Module-Api": "1",
     "Moi3-Module-Class": "moi3.example.ExampleModule",
     "Moi3-Target-Main-SHA256": sha(sys.argv[1]),
-}))
+}).encode("utf-8"))
 PY
 
 jar --create --file "$WORK/example-modules/developer-example.jar" \
@@ -89,4 +78,4 @@ java -cp "$CP" moi3.oncar.OnCarMain --discover \
 grep -F 'ACCEPTED developer-example ' "$WORK/example-discovery/discovery-report.txt"
 ```
 
-Discovery validates the manifest and entry class without starting the HMI or calling `tick()`. Keep a standalone module's JAR limited to its own classes and resources. For a tile family, check discovery with the complete matching module set so dependencies are present. Changes to `tile-runtime` or `datamonitor` belong in their owning JARs. Use the separately supplied release builder to assemble the candidate and run the [ARM linkage check](../BUILD.md#verify-and-package) before simulator testing. [OnCarMain.java](../Tools/hmi-oncar/src/moi3/oncar/OnCarMain.java) · [module_tools.py](../Tools/hmi-oncar/module_tools.py)
+Discovery validates the manifest and entry class without starting the HMI or calling `tick()`. Keep a standalone module's JAR limited to its own classes and resources. For a tile family, check discovery with the complete matching module set so dependencies are present. Package changes to existing modules in their owning JARs. Use the separately supplied release builder to assemble the candidate and run the [ARM linkage check](../BUILD.md#verify-and-package) before simulator testing. [OnCarMain.java](../Tools/hmi-oncar/src/moi3/oncar/OnCarMain.java) · [module_tools.py](../Tools/hmi-oncar/module_tools.py)
