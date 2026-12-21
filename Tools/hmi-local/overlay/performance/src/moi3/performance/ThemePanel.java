@@ -172,6 +172,7 @@ final class ThemePanel {
             signature = ThemeData.mix(signature, Float.floatToIntBits(faceX));
             signature = ThemeData.mix(signature, Float.floatToIntBits(faceY));
             signature = ThemeData.mix(signature, instrumentFace.ordinal());
+            signature = ThemeData.mix(signature, TileThemeSettings.dialFace().insetRim ? 1 : 0);
         }
         if (built && signature == lastSignature) return false;
         if (canvas.get_width() != w) canvas.set_width(w);
@@ -180,7 +181,7 @@ final class ThemePanel {
         if (instrumentFaceReady) {
             ThemeRing.buildInstrumentFace(scene, data, palette, instrumentFace, faceX, faceY, faceSize);
         } else if (face && instrumentArtwork == null) {
-            ThemeRing.buildFace(scene, data, palette, TileTheme.WORDS, faceX, faceY, faceSize);   // no fit: the dial is where the standard page has it
+            ThemeRing.buildFace(scene, data, palette, TileTheme.WORDS, faceX, faceY, faceSize, TileThemeSettings.dialFace().insetRim);   // no fit: the dial is where the standard page has it
         } else {
             if (bars) ThemeBars.build(scene, data, palette, TileTheme.WORDS, w);
             else ThemeRing.build(scene, data, palette, TileTheme.WORDS, w);
