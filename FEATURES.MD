@@ -8,7 +8,7 @@ HMI+ adds custom Home tiles, navigation options and vehicle preferences to **LG 
 - [Custom desktop tiles](#custom-desktop-tiles)
 - [Tile appearance and personalization](#tile-appearance-and-personalization) · [Tile themes](#tile-themes)
 - [Full-screen vehicle instruments](#full-screen-vehicle-instruments)
-- [Android Auto and navigation](#android-auto-and-navigation) · [CarPlay cluster map](#carplay-cluster-map)
+- [Android Auto and navigation](#android-auto-and-navigation) · [Cluster map sliders](#cluster-map-sliders) · [CarPlay cluster map](#carplay-cluster-map)
 - [Ambient lighting](#ambient-lighting)
 - [Disable start-stop](#disable-start-stop)
 - [Remember driving profile](#remember-driving-profile)
@@ -318,21 +318,52 @@ A companion native screen showing compass, altitude and steering angle, also acc
 
 ## Android Auto and navigation
 
-Open **System settings → HMI+ → Navigation & maps**. **Cluster map source** and **Navigation tile source** are adjacent at the top; cluster-map controls follow below.
+Open **System settings → HMI+ → Navigation & maps** while parked. Choose **Native Navigation** or **Android Auto** independently for each screen.
 
-![Navigation & maps with adjacent Cluster map source and Navigation tile source selectors](images/cluster-settings.png)
+- **Cluster map source** controls the map in the digital cockpit. Choose **Android Auto** here to enable the cluster adjustments below.
+- **Navigation tile source** controls the Home screen tile. It crops the map proportionally to fill the tile. You can keep the factory map in the cluster and show Android Auto on Home, or vice versa.
 
-| Feature | Description |
+![Navigation & maps with Cluster map source and Navigation tile source](images/cluster-settings.png)
+
+Android Auto uses the navigation app’s secondary map while the main screen stays available for Android Auto. Turn guidance, arrival time and remaining distance depend on the app.
+
+### Cluster map sliders
+
+**Position** moves the whole map. **Margins** reserve black space around it. **Insets** tell the phone where to place map content. These adjustments apply to the cluster only.
+
+| Slider | Range | Default | What changes |
+| --- | ---: | ---: | --- |
+| Horizontal position | −160 to +160 px | 0 px | Negative moves the map left. Positive moves it right. |
+| Vertical position | −120 to +120 px | −24 px | Negative moves the map up. Positive moves it down. |
+| Top margin | 0–479 px | 0 px | Increase to leave more black space above the map. |
+| Bottom margin | 0–479 px | 0 px | Increase to leave more black space below the map. |
+| Left margin | 0–1279 px | 0 px | Increase to move the left edge of the map area inward. |
+| Right margin | 0–1279 px | 0 px | Increase to move the right edge of the map area inward. |
+| Top inset | 0–240 px | 120 px | Increase to ask the app to keep content farther from the top edge. |
+| Bottom inset | 0–240 px | 120 px | Increase to ask the app to keep content farther from the bottom edge. |
+| Stall timeout | 2–120 s | 10 s | How long HMI+ waits without new map frames before treating the stream as stalled. A longer timeout tolerates brief interruptions but delays recovery. |
+
+**To adjust the fit**, set margins first, then fine-tune the position. The map fits inside the remaining area before it moves, so a large offset can cut off an edge. If **Margins overlap** appears, reduce the opposing margins. Top and bottom must total less than 480 px, and left and right must total less than 1280 px.
+
+For example, if the vehicle marker sits too low, try changing **Vertical position** from −24 to −34 px. This moves the map up 10 px. To leave more room below the marker without moving the whole map, try increasing **Bottom inset** instead.
+
+### Map content and Android Auto restart
+
+- **Hide turn card** (on by default) asks the navigation app to hide the turn instruction card. Waze still shows its own ETA card.
+- **Content safe area** (on by default) sends the top and bottom insets to the phone. With this off, neither inset affects the layout. The app decides how to use the requested space.
+
+Position and margin changes apply live. For settings marked **restart AA**, disconnect and reconnect Android Auto after making your changes. This applies to both switches above and both inset sliders. Restarting the navigation app or the cluster map alone will not apply them.
+
+### Map controls and troubleshooting
+
+| Setting | How to use it |
 | --- | --- |
-| Android Auto map in the cluster | Displays the phone's secondary map stream in the digital cockpit while primary Android Auto stays on the main HMI. |
-| Android Auto Navigation tile | Presents the secondary map in the existing Navigation tile, with a proportional crop that fills the tile. |
-| Independent map sources | Separate selectors choose **Native Navigation** or **Android Auto** for the cluster and Navigation tile. |
-| Native fallback | Returns to the native map when the Android Auto source is unavailable. |
-| Cluster map placement | Pixel-based horizontal/vertical position and edge margins adjust where the map sits. |
-| Map-only presentation | Hide the turn card, configure the safe area and top/bottom content insets. Options needing a fresh AA session are marked in the HMI. |
-| Map controls | Restart the cluster map, restore defaults and configure automatic recovery. |
-| Turn guidance | Shows phone navigation instructions in the factory cluster display. Availability depends on the navigation app. |
-| Arrival time and remaining distance | Shows ETA and remaining distance in the factory cluster fields with compatible navigation apps. |
+| Apply changes | Shows whether changes are live, queued or waiting for an Android Auto restart. Changes save automatically. |
+| Restart cluster map | If the cluster image freezes, choose **Restart** to restart the map display. If the image still does not return, reconnect Android Auto. |
+| Restore native map | Leave this on to return to the factory map when Android Auto projection stops. Turning it off skips restoration on a normal stop. HMI+ still restores the factory map after a stall or error. |
+| Log level | **Info** is the default. Choose **Error** for fewer messages or **Debug** for more troubleshooting detail. |
+| Frame dumps | Off by default. Allows individual map frames to be saved for troubleshooting. Captures can contain location information. |
+| Reset | Choose **Restore defaults** to reset the cluster adjustments in this section. The two map source selections stay unchanged. Choose **Keep current** to cancel. |
 
 ### CarPlay cluster map
 
