@@ -38,6 +38,24 @@ public final class HostedTileSkin {
         return loadedSkin==active(configuration)&&supportsTiles(loadedSkin);
     }
 
+    // MU1940 uses different factory image and animation pools than H42.325.153.
+    private static void applyGaugeBindings(Properties profile, int skin) {
+        java.net.URL main = HostedTileSkin.class.getResource("/de/vw/mib/MIBMain.class");
+        if (main == null || !main.getPath().endsWith("/MIBHMI-STD-H42.325.78-bin.jar!/de/vw/mib/MIBMain.class")) return;
+
+        String image;
+        switch (skin) {
+            case 1: image = "2675"; break;
+            case 2: image = "2676"; break;
+            case 3: image = "2702"; break;
+            case 4: image = "2680"; break;
+            default: return;
+        }
+        profile.setProperty("image.2677", image);
+        profile.setProperty("imageArray.1521", skin == 3 ? "1526" : "1522");
+        profile.setProperty("animation.1453", "1447");
+    }
+
     static synchronized Properties bindings(int skin) {
         if (skin <= 0) return null;
         if (profiles.containsKey(skin)) return profiles.get(skin);
@@ -47,6 +65,7 @@ public final class HostedTileSkin {
                 Properties loaded = new Properties();
                 loaded.load(source);
                 Integer.parseInt(loaded.getProperty("background.shift"));
+                applyGaugeBindings(loaded, skin);
                 profile = loaded;
             }
         } catch (IOException | IllegalArgumentException error) {
