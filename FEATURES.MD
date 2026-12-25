@@ -367,20 +367,20 @@ Position and margin changes apply live. For settings marked **restart AA**, disc
 
 ### CarPlay cluster map
 
-On builds with the CarPlay worker for MU1940 or MU1988, select **Apple CarPlay** as the cluster source before connecting your iPhone. If already connected, use **Apple CarPlay settings → Reconnect CarPlay**. The Home tile still offers Native Navigation and Android Auto only.
+Show a separate map from your iPhone in the digital cockpit while keeping the main CarPlay screen available for other apps. The Home navigation tile keeps its own source.
 
-- **Safe area preset** offers Fullscreen, Split-screen (default), Sport, Classic and Custom. Choose **Custom** to unlock **Custom insets** and adjust the top, bottom, left and right margins. Reconnect CarPlay after choosing Custom, changing custom geometry or changing scene preferences.
-- **Center map** is on by default. It keeps the selected area's top and height and centers areas wider than 440 px at that width. Narrower areas, including Classic, stay unchanged. Turn it off to use the full selected width.
-- Choose map and card, map only, or card only, and where the maneuver card should appear. Speed limit, compass and arrival information default to **Phone Preference**. The navigation app decides which requests to honor.
-- Steering-wheel zoom is automatic while the cluster stream is active. **Reset CarPlay defaults** leaves Android Auto and both source selections alone.
+While parked, open **System settings → HMI+ → Navigation & maps**. Set **Cluster map source** to **Apple CarPlay**, then connect your iPhone. If it’s already connected, choose **Apple CarPlay settings → Reconnect CarPlay**.
 
-**Existing experimental trial · firmware 1989 only.** On installations without the new worker, start while parked with the iPhone disconnected.
+Open **Apple CarPlay settings** to adjust the cluster map:
 
-1. Open **System settings → HMI+ → Navigation & maps → CarPlay map (experimental)**.
-2. Select **Start parked, phone disconnected**. Wait for **Connect iPhone**, then connect the phone.
-3. Choose **End trial** in the same menu to finish. Restarting the head unit also ends the session.
+- **Safe area preset** offers Fullscreen, Split-screen (default), Sport, Classic and Custom. Choose **Custom** to unlock **Custom insets** and adjust the top, bottom, left and right margins.
+- **Center map** is on by default. It preserves the selected area's vertical position and height. If the area is wider than 440 px, it centers a 440 px strip to help the app center your vehicle. Narrower areas stay unchanged.
+- **View** defaults to **Map only**. You can also choose **Map and card** or **Card only** and set the maneuver card position.
+- **Speed limit**, **Compass** and **Arrival information** default to **Phone Preference**. Each can be set to On or Off. The navigation app decides which requests to honor.
 
-![CarPlay map control in Navigation & maps before a session is available](images/carplay-settings.png)
+Use the steering wheel controls to zoom while the cluster map is active. Fixed presets can switch live. Reconnect CarPlay after selecting Custom, editing insets or changing navigation preferences. **Reset CarPlay defaults** leaves both source selections and Android Auto settings unchanged.
+
+> **CarPlay compatibility:** Cluster maps have been verified on a physical **MU1940** unit. **MU1988** is expected to work: the receiver uses the same library paths and display entry points, and the worker passed checks against the extracted firmware. **MU1989** may also work, but its receiver files and bindings still need verification. Matching paths alone are not enough for activation.
 
 ## Ambient lighting
 
@@ -489,7 +489,7 @@ If a translation is unavailable, HMI+ displays the text in English.
 
 ## Vehicle support and compatibility
 
-HMI+ supports **SEAT and CUPRA LG MOI3** units on `MQB37_SE_HIGH_EU` with HMI `H42.325.153` and firmware **1988 or 1989**. The experimental CarPlay cluster map requires **1989**. Volkswagen, Škoda and Audi use different interfaces.
+HMI+ supports **SEAT and CUPRA LG MOI3** units on `MQB37_SE_HIGH_EU` with HMI `H42.325.153` and firmware **1988 or 1989**. See [CarPlay cluster map](#carplay-cluster-map) for separate receiver compatibility. Volkswagen, Škoda and Audi use different interfaces.
 
 - **Vehicle data varies by car.** Engine type, equipment, coding and other vehicle modules affect which readings reach the infotainment system. Missing data can show `--`; hide unavailable pages in **Display & tiles**.
 - **Measured tyre pressures require Direct TPMS.** Indirect tyre monitoring does not provide per-wheel pressure readings. A compatible Direct TPMS retrofit is needed where it was not factory fitted.
