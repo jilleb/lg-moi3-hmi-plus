@@ -1,90 +1,19 @@
-/* ============================================================================
- * sender.c -- Path B: publish H.264 directly onto the head unit's cluster
- * video stream (RTP/MPEG-TS over UDP/IPv6 multicast), with NO
- * display-surface / displaymgr / multi-screen-server involvement.
+/*
+ * Remultiplex Annex B H.264 access units into MPEG-TS and transmit them over
+ * RTP/IPv6 multicast without decoding or re-encoding the video.
  *
- * Based on aslaniar/mib3-carplay-cluster (942df81), with MU1940 pacing
- * and MQB Evo handover from blc1996/mib3-carplay-cluster (e46434af).
- * CarPlay-only port for hmiplus-keepdying: no AirPlay timed records,
- * inline-header cache, or video-timing feedback.
+ * Factory cluster transport:
+ *   RTP payload type 33 (RFC 2250), six 188-byte TS packets per datagram
+ *   SSRC 100000, RTP timestamp in milliseconds, PES timestamps at 90 kHz
+ *   PAT PID 0, transport stream ID 100, program 1, PMT PID 1000
+ *   H.264 stream type 0x1B, video and PCR on PID 17
  *
- * The MU1940 instrument cluster is a separate ECU fed by the head unit
- * over an automotive-Ethernet VLAN (eth0.3).  The unit's
- * `multi-screen-server` grabs a Wayland surface (ivi_share), H.264-encodes it on
- * the Adreno VPU, muxes it to MPEG-TS and sends it as RTP/PT=33 over UDP/IPv6
- * multicast.  We already hold the phone's decrypted H.264 access units (the
- * shim's receiver).  This tool re-muxes those existing AUs into MPEG-TS
- * and sends them to the factory multicast group and port.
- *
- * Path B therefore never touches a surface, a GL context, an OMX encoder or
- * displaymgr.  It is one UDP socket.
- *
- * WIRE FORMAT (reverse-engineered from
- *   R8830L_ROOTFS/lge/app_ro/graphics/multi-display/multi-screen-server ; symbol
- *   addresses below are that binary's VAs):
- *
- *   UDP datagram = 12-byte RTP header + N x 188-byte MPEG-TS packets
- *                  (unit sends N=6 -> 1140 B; TransportStream::process @0x1e9d0)
- *   RTP header   (built @0x1ea8c..0x1eb18):
- *        [0]=0x80 (V=2)  [1]=0x21 (M=0, PT=33 == MPEG-2 TS, RFC 2250)
- *        [2..3]=seq (u16 BE, starts 0)   [4..7]=timestamp (u32 BE, milliseconds)
- *        [8..11]=SSRC = 100000 (0x000186A0, u32 BE)
- *   PAT (PID 0)    : transport_stream_id 100, version byte 0xDB, program 1
- *                    -> PMT PID 1000            (getProgramAssociationTable @0x1df40)
- *   PMT (PID 1000) : PCR_PID 17, ES: stream_type 0x1B (H.264/AVC), PID 17
- *                                               (getProgramMapTable @0x1e0b8)
- *   PSI carries an MPEG-2 CRC32 + 0xFF payload stuffing, re-emitted every 500 ms
- *   Video PES (PID 17): 00 00 01 E0 00 00 80 80 05 <PTS:5>  (getStreamPacket @0x1e3b0)
- *        PUSI on the first packet of each AU, adaptation field with PCR where the
- *        unit puts it (first packet of the AU), PTS = 90 kHz ticks.
- *
- * INPUT   --in <file>        Annex-B ES (AUs split here)
- *         --in unix:<path>   shim helper protocol (mib3helper.h): 16-byte header,
- *                            one AU per message -- drop-in for the shim's helper output
- *         --in-fmt annexb|avcc
- * OUTPUT  --dst <ipv6>[%iface] (default ff14::2:4%eth0.3)   --src <ipv6>
- *         --port <n> (default 42800)   --out file:<path>  (desk capture)
- *         --sport <n>  bind the UDP SOURCE port (0 = let the kernel choose).
- *                      The cluster receiver drops video from any port except the
- *                      one multi-screen-server sends from, so this is mandatory
- *                      for a live run.  Discovery is `pathb/msport.py`
- *                      (`--proc`, read-only, /proc/<pid>/fd + /proc/net/udp6);
- *                      this tool refuses to guess and exits 3 if the bind fails.
- *
- * LIVE MODE
- *   unix input now RE-ACCEPTS forever: the shim reconnects freely and each new
- *   connection continues the same RTP sequence and PTS clock (PSI is re-emitted
- *   first, so the receiver re-acquires).  It also FOLDS the shim's parameter-set
- *   records into the following frame, so one PES carries SPS+PPS+slice -- the
- *   only framing the ECU has ever decoded.  See the folding block below.
- *   `--no-fold` reproduces the old behaviour and exists ONLY so the bench can
- *   prove its framing assertion detects the difference.
- *
- * START GATE.  The ECU's map app is a waiting state that a stream has to *start*
- * correctly: it shows its placeholder when it acquires a stream it cannot
- * decode, and it does not retry within that acquisition.  So: hold everything
- * until the pending sequence header AND an IDR slice are both in hand, emit
- * that first
- * complete access unit, and only then stream continuously.  This is the same
- * invariant the decoder has always enforced ("never feed a P-slice before a
- * keyframe") and the one thing an earlier live run did not do.
- * `--no-idr-gate` disables it (bench comparison / old behaviour).
- *
- * A new connection, port takeover or backlog discard re-arms the gate.
- *
- * BACKLOG GUARD.  If more than MAX_PENDING bytes are queued on the AU socket when
- * we finish an AU, we are behind: drain forward and wait for the next IDR instead
- * of dumping stale frames at the ECU.  A burst is *measured* to knock the cluster
- * into its placeholder, so flooding is never the lesser evil.
- *
- * BUILD (desk, native):
- *     cc -O2 -I. -o mib3clusterstream sender.c
- * BUILD (unit, aarch64 freestanding against the unit's own glibc):
- *     clang --target=aarch64-linux-gnu -DMIB3_UNIT_AARCH64 -O2 -nostdlib -fPIE \
- *           -fuse-ld=ld.lld -pie -Wl,-e,_start -o mib3clusterstream \
- *           sender.c <rootfs>/lib64/libc.so.6
- *     (see run_clusterstream_bench.sh, which does both + the desk verification)
- * ==========================================================================*/
+ * In monitor mode the AF_UNIX input stays connected independently of UDP
+ * ownership. The supervisor supplies the native source port and optional
+ * sequence and clock sample at bind time. Resume transmission only at a
+ * decodable IDR with matching parameter sets. Pace frames and individual
+ * datagrams separately to absorb bursts without interleaving access units.
+ */
 
 #if !defined(_GNU_SOURCE)
 #define _GNU_SOURCE             /* SO_BINDTODEVICE, ppoll, usleep under -std=c11 */
@@ -133,9 +62,7 @@ extern int   inet_pton(int, const char *, void *);
 extern unsigned if_nametoindex(const char *);
 extern int   clock_gettime(int, void *);
 extern int   poll(void *, unsigned long, int);
-/* ppoll: nanosecond poll timeout.  Verified to be a real export of THIS image's
- * libc.so.6 (R8830L_ROOTFS/lib64/libc.so.6, GLIBC <= 2.23), so the deadline can
- * be the poll timeout without a timerfd and without a new DT_NEEDED. */
+/* Use ppoll for sub-millisecond datagram deadlines. */
 extern int   ppoll(void *, unsigned long, const void *, const void *);
 extern int   usleep(unsigned);
 extern u16   htons(u16);
@@ -255,12 +182,7 @@ static void say_int(const char *tag, long v)
     write_raw(STDERR_, b, k);
 }
 
-/* say_int() terminates the line -- it appends '\n' to every call.  That is fine
- * for the one-value-per-line messages it was written for, but it fragments any
- * multi-field line (the existing `lat:` line has always been split across
- * several physical log lines because of it).  The cadence line is a dozen
- * values, so it needs a writer that does NOT terminate.  say_int is left
- * untouched on purpose: its output is what the benches assert on. */
+/* Append a number without the newline emitted by say_int(). */
 static void say_num(long v)
 {
     char b[24]; int k = 0, j;
@@ -285,51 +207,15 @@ static void say_num(long v)
 #define DEF_CONN_STATE "/dev/shm/pathb_conn.state"
 #define DEF_CTL        "/dev/shm/pathb_sender.ctl"
 
-/* ------------------------------------------------- connection-state publisher
- * WHY THIS EXISTS.  The cluster must be handed back on the
- * EVENT "the phone's stream ended", not on an idle timer.  That event is the EOF
- * this loop sees when the shim closes the AU socket, and NOBODY OUTSIDE THIS
- * PROCESS can observe it with the same precision:
- *   - /proc/<pid>/fd + /proc/net/unix races us: an accepted AF_UNIX socket that
- *     has been read to EOF still sits in our fd table until we close it, which is
- *     microseconds later but not before an outside sampler can look;
- *   - the stderr line "conn close" can be caught half-written, and it is emitted
- *     after the pacer drain.
- * So publish it.  One line, rewritten in place, on connect and on close:
- *     conn=<0|1> seq=<n>
- * Cost: one open+write+close per SESSION, never per frame.  It writes no byte to
- * the wire and changes nothing about pacing, framing or the access units.
- * `--conn-state <path>` overrides the path; `--conn-state off` disables it.
- *
- * The reader (shim/live_kit/pathb_guard.sh) treats a 1->0 transition as THE
- * disconnect event, and a 0->1 as "reconnected, cancel the grace".
- */
+/* The supervisor reads an atomic snapshot from --conn-state. An open socket can
+ * outlive wireless video, so input progress is tracked separately. */
 static char g_conn_path[112];
 
-/* ---- THE SUPERVISOR'S VIEW OF THIS PROCESS (2026-11-02) --------------------
- * `conn=0|1` was enough for the switch-back guard.  A resident supervisor needs
- * more, for a reason measured on the car the same day: on WIRELESS CarPlay the
- * phone's TCP connection to the head unit STAYS ESTABLISHED after the phone
- * leaves (no keepalive timer, see AGENTS.md), so "the socket is open" is not
- * "a session exists".  What is a session is PICTURES ARRIVING.  Hence counters
- * rather than a flag:
- *
- *   conn   1 while the shim is attached to our AU socket
- *   ready  1 after a complete IDR write on this connection and binding
- *   bound  the UDP source port we hold, 0 while we own nothing
- *   au     access units RECEIVED from the shim     (monotone, this process)
- *   out    access units with every write completed (monotone, this process)
- *   ms     monotonic ms at the moment of writing
- *   seq    write counter, so a reader can tell a rewrite from a stale file
- *
- * `au` is the health signal a supervisor cannot get anywhere else: a log line
- * can be half-written, /proc races the reader, and the wire is what we are
- * trying to measure from the outside.  One open+write+close, at most every
- * 200 ms (never per frame), and not one byte on the wire.
- *
- * The line still STARTS with `conn=`, so the 2026-10-30 guard that matches
- * `conn=1*` keeps working unchanged.
- * ------------------------------------------------------------------------- */
+/* conn reports the receiver connection; bound identifies the local UDP port.
+ * ready requires a complete IDR write on the current connection and binding.
+ * au counts incoming access units, including those seen before binding. out
+ * counts units with all local writes complete. ms and seq distinguish fresh
+ * publications from stale state. */
 static u64 g_au_in, g_au_out;
 static int g_conn, g_ready, g_bound;
 static u64 g_state_last_ms;
@@ -357,15 +243,8 @@ static void state_publish(void)
     g_state_seq++;
     PUB_STR(" seq=");   PUB_INT(g_state_seq);
     b[k_++] = '\n';
-    /* PUBLISH ATOMICALLY (2026-11-02, found on the car).
-     * This used to truncate the file in place and then write it.  A reader that
-     * looked in that window saw an EMPTY file -- and an empty file reads as
-     * "no connection, nothing bound", which is a state the supervisor acts on.
-     * Measured result: one 3.5 s blink of the car's map mid-session.  Write a
-     * sibling and rename() it into place instead: rename is atomic within a
-     * filesystem, so a reader sees either the previous line or the new one, and
-     * never a blank.  The supervisor ALSO verifies any "port gone" claim against
-     * the kernel, so this is the cause fixed and the decision hardened. */
+    /* Rename a complete snapshot over the previous one. A partial state line
+     * could otherwise be interpreted as a disconnect. */
     { char tp[128]; int j = 0;
       while (g_conn_path[j] && j < (int)sizeof tp - 5) { tp[j] = g_conn_path[j]; j++; }
       { const char *sfx = ".tmp"; int m = 0; while (sfx[m]) { tp[j + m] = sfx[m]; m++; } tp[j + m] = 0; }
@@ -413,22 +292,9 @@ static u32 crc32_mpeg(const u8 *p, usize_t n)
     return crc;
 }
 
-/* AF flags, matched to multi-screen-server (measured 2026-10-27).
- *
- * The car's own stream, the only one this ECU animates, sets
- *     random_access_indicator = 1 on EVERY access unit
- * and emits PCR on a ~100 ms cadence, not per AU.  Its 81 AUs in one capture:
- *     73 x  afb=7 flags=0x50   (RAI + PCR)
- *      8 x  afb=1 flags=0x40   (RAI only, no PCR)
- * Ours were 50 of 50 with flags=0x10 (PCR only, NO RAI) -- the one systematic
- * wire difference left after the framing, boundary, pacing and clock fixes.
- *
- * RAI is the demuxer's "a presentable picture starts here" marker.  Without it
- * the only pictures this ECU paints are the ones that flush the decoder anyway
- * -- IDRs.  Measured on the car: an all-I stream animates smoothly at 30 fps, a
- * keyframe-every-10-frames stream paints once a second, and the phone's stream
- * (one IDR per ~88 s) paints once.  That is the whole symptom.
- */
+/* Match the factory adaptation field: set random_access_indicator on the first
+ * packet of every access unit, not only IDRs. Signal PCR separately so frames
+ * between clock samples still mark their presentation boundary. */
 #define AF_RAI 0x40
 #define AF_PCR 0x10
 
@@ -560,21 +426,13 @@ typedef struct {
     int      out_fd;
     u32      ssrc;
     int      tsid, pmt_pid, es_pid, pcr_pid;
-    u64      wfail;              /* datagram writes that did not complete (was silent) */
+    u64      wfail;              /* datagram writes that did not complete */
     int      au_failed, au_opens_gate;
     Feedback feedback;
 
-    /* ---- LOOP-DRIVEN EMISSION (2026-10-30) -------------------------------
-     * See "INTRA-FRAME RELEASE" below.  An access unit is muxed COMPLETE into
-     * `dbuf` -- byte-identical to what the old write path produced, because the
-     * muxer still runs in one pass at one instant, so the PSI/PCR decisions that
-     * depend on now_ms() are made exactly as before -- and is then RELEASED one
-     * datagram at a time by the main loop, on a deadline proportional to the
-     * CUMULATIVE PAYLOAD BYTES delivered (not to a guessed datagram count).
-     *
-     * au_iv_ms == 0 means "do not pace": mux_flush writes immediately and this
-     * whole mechanism is inert, which is the pre-2026-10-30 behaviour exactly
-     * (the --no-jit path, the catch-up path, and file mode). */
+    /* Mux a complete access unit before scheduling its datagrams. Track
+     * cumulative payload offsets so PSI, adaptation fields and padding do not
+     * distort the pacing interval. */
     u8      *dbuf;               /* AU datagrams, `drow` bytes each              */
     u32     *dlen;               /* bytes in datagram i                          */
     u32     *dcum;               /* cumulative AU payload bytes through dgram i  */
@@ -596,25 +454,19 @@ static u64 now_ms(void)
     return (u64)ts.SEC_ * 1000u + (u64)ts.NSEC_ / 1000000u;
 }
 
-/* A NANOSECOND CLOCK FOR THE EMITTER ONLY (2026-10-30).  now_ms() stays the
- * clock of the release loop, the PTS step, the arrival meter and everything else
- * that was settled earlier -- those are deliberately untouched.  The emitter uses
- * ns because a datagram's deadline is ~3.2 ms out and now_ms() would quantise it
- * to a whole millisecond, i.e. 30% of the spacing. */
+/* Sub-millisecond datagram deadlines use the same monotonic clock as the frame
+ * scheduler. */
 static u64 now_ns(void)
 {
     tspec_t ts; clock_gettime(CLOCK_MONOTONIC_, &ts);
     return (u64)ts.SEC_ * 1000000000ull + (u64)ts.NSEC_;
 }
 
-/* One datagram hits the destination.  THE ONLY WRITE SITE (2026-10-30): both the
- * unpaced path and the paced pump come through here. */
+/* Both paced and immediate output pass through this write site. */
 static void mux_dg_write(Mux *m, u8 *p, int total)
 {
-    /* LOGGING AUDIT 2026-10-29: this write's return value used to be ignored --
-     * a failing UDP write (ENOBUFS on a congested qdisc, EPIPE, EINVAL) would
-     * silently lose a whole datagram with no trace anywhere.  Behaviour is
-     * unchanged (we still send it once); we now COUNT it and say so. */
+    /* A short or failed datagram write invalidates the entire access unit for
+     * readiness and output accounting. */
     /* MU1940 samples monotonic milliseconds per send, including paced fragments.
      * Queued datagrams discarded on disconnect consume no RTP sequence numbers. */
     u32 t = (u32)now_ms();
@@ -653,17 +505,13 @@ static int mux_dg_reserve(Mux *m)
     return 1;
 }
 
-/* Hold a finished datagram for the pump instead of writing it.  au_done is the
- * CUMULATIVE PAYLOAD BYTE count at the moment this datagram closed -- that is the
- * whole point: the deadline is derived from bytes actually delivered, so a wrong
- * packet estimate can no longer switch pacing off (which is what happened when
- * the old code guessed `(len+183)/184 + 2` and the muxer emitted a few more). */
+/* Record the payload offset at each datagram boundary. Packet counts alone
+ * cannot predict the overhead of PSI, PCR and stuffing. */
 static void mux_dg_buffer(Mux *m, int total)
 {
     if (!mux_dg_reserve(m)) {
-        /* Never lose a datagram to a memory shortage: send it now and stop
-         * pretending to pace this AU.  Counted, so a silent degradation cannot
-         * masquerade as a paced stream. */
+        /* On allocation failure, bypass pacing for the rest of this access unit
+         * and count the fallback. */
         mux_dg_write(m, m->dg, total);
         m->au_iv_ms = 0;
         m->pace_oom++;
@@ -683,8 +531,7 @@ static void mux_flush(Mux *m)
     m->dg[1] = 0x21;                                    /* PT 33 = MPEG-TS */
     m->dg[8]  = (u8)(m->ssrc >> 24); m->dg[9]  = (u8)(m->ssrc >> 16);
     m->dg[10] = (u8)(m->ssrc >> 8);  m->dg[11] = (u8)m->ssrc;
-    /* THE ONLY BRANCH THAT THE PACING CHANGE ADDS.  au_iv_ms == 0 (file mode,
-     * --no-jit, every catch-up path) writes here and now, exactly as before. */
+    /* A zero pacing interval selects direct output. */
     if (m->au_iv_ms) mux_dg_buffer(m, total);
     else             mux_dg_write(m, m->dg, total);
     m->ndg = 0;
@@ -696,38 +543,13 @@ static void mux_push(Mux *m, const u8 *pkt)
     if (++m->ndg >= m->npk) mux_flush(m);
 }
 
-/* ============================ INTRA-FRAME RELEASE ===========================
- * An access unit must leave paced, never as one clump.
- *
- * The muxer used to write every datagram as fast as the socket took it: a
- * keyframe left as 144 datagrams inside a 25 ms window, against the car's own
- * peak of 61 on the same interface.  A receiver with a finite ring buffer drops
- * on that overshoot, and the decoder paints garbage over the macroblocks whose
- * bits were lost.  A passive tap cannot see it -- the tap is not the ECU -- which
- * is how "the wire is lossless" and "the picture is blocky" were both true.
- *
- * So datagrams are buffered and released by the main loop, proportional to
- * payload bytes:
- *
- *     deadline(i) = t0 + iv * (payload bytes through datagram i) / AU size
- *
- * Byte-proportional deadlines cannot run out of budget the way a datagram-count
- * estimate can: the last datagram carries the whole AU, so its deadline is the
- * end of the slot, and the null padding rides the same cursor.  Nothing sleeps
- * inside the write path -- that blinds the reader, leaving the arrival meter to
- * measure its own latency.  The wait is ppoll's timeout between iterations.
- *
- * 0 = disabled (file mode, --no-jit, catch-up drains). */
+/* Schedule datagrams by payload position so large IDRs do not overflow the
+ * cluster receive buffer. The main loop waits in ppoll rather than sleeping
+ * inside the write path, keeping input and control handling responsive. */
 
-/* Deadline, in ns, at which datagram `i` of the in-flight AU is due.
- *
- * The MIDPOINT of the datagram's byte range, not its end.  Using the end pushed
- * every AU's tail to the very last microsecond of the slot (racing the next AU's
- * arm) and, worse, put a single-datagram AU at the END of its slot with a whole
- * slot of silence in front of it.  With midpoints, n equal datagrams land at
- * t0 + slot*(i+0.5)/n -- evenly spaced and centred -- and the last one finishes
- * ~1/n of a slot early, which is the headroom that keeps it clear of the next
- * arm without throwing away any of the slot. */
+/* Use the midpoint of each datagram's payload range. For N equal payloads,
+ * deadline(i) = start + interval * (i + 0.5) / N. This centers a single
+ * datagram in its slot and leaves room before the next access unit. */
 static u64 emit_due_ns(const Mux *m, int i)
 {
     u64 total = m->au_payload ? m->au_payload : 1;
@@ -776,21 +598,9 @@ static int emit_pump(Mux *m, u64 now)
                      (int)m->dlen[m->dcursor]);
         m->dcursor++; n++;
     }
-    /* OVERRUN: the slot has passed and datagrams are still queued.
-     *
-     * IT MUST NOT DUMP (2026-10-30, measured on the car).  Collapsing the rest of
-     * a frame to immediate emission was described here as "being LATE is worse
-     * than being dense".  The capture says otherwise: during the zoom/guidance
-     * burst a 192 KB frame went out as 169 datagrams inside one 25 ms window,
-     * while the same stream runs at 28 per 25 ms when calm and the car's own
-     * stream peaks at 61.  The clump IS the artifact.
-     *
-     * So keep the RATE and extend the slot instead: recompute the slot from the
-     * bytes still to send, at the same bytes-per-millisecond the AU was armed
-     * with.  A frame then simply takes two or three frame-times to leave -- which
-     * is exactly what the working sender does (the car's own keyframe occupies
-     * ~430 ms of wire against a 100 ms frame interval) -- and the release clock
-     * waits for it rather than flushing it. */
+    /* If the slot expires with data pending, extend it at the original byte
+     * rate. Sending the entire remainder immediately would concentrate the
+     * largest burst at the end of a late frame. */
     if (m->dcursor < m->dndg && m->au_iv_ms &&
         now > m->au_t0_ns + m->au_iv_ms * 1000000ull) {
         if (!m->overrun_seen) { m->spread_overruns++; m->overrun_seen = 1; }
@@ -810,10 +620,8 @@ static int emit_pump(Mux *m, u64 now)
     return 1;
 }
 
-/* Push the remainder out NOW when a new AU is
- * armed while the previous one is still in flight (which only happens when the
- * release clock has fallen behind -- i.e. the collapse path above).  AU ORDER AND
- * BOUNDARIES ARE PRESERVED: this never interleaves two access units. */
+/* Drain pending datagrams before reusing the buffer. Access units must never
+ * interleave on the wire. */
 static void emit_drain(Mux *m, int counted)
 {
     if (m->dcursor >= m->dndg) {
@@ -830,12 +638,11 @@ static void emit_drain(Mux *m, int counted)
     emit_complete(m);
 }
 
-/* How long the loop may block, in ns: the NEXT DATAGRAM'S DEADLINE is the poll
- * timeout.  Capped at the loop's old 2 ms cadence so the release clock and EOF
- * detection keep exactly their previous timing when nothing is in flight. */
+/* Wake at the next datagram deadline or the control polling limit, whichever
+ * comes first. */
 static u64 emit_timeout_ns(Mux *m)
 {
-    const u64 cap = 2000000ull;              /* the loop's historical 2 ms */
+    const u64 cap = 2000000ull;              /* 2 ms maximum poll interval */
     u64 now, due;
     if (m->dcursor >= m->dndg) return cap;
     now = now_ns();
@@ -845,11 +652,8 @@ static u64 emit_timeout_ns(Mux *m)
     return (due - now) < cap ? (due - now) : cap;
 }
 
-/* TS null packet (PID 0x1FFF).  A receiver MUST ignore these; the payload is
- * stuffing.  multi-screen-server emits them with an uninitialised payload (its
- * padding is a bare 4-byte header write into a reused buffer -- measured, 206
- * distinct "payloads" in one capture), so the bytes are not part of the format.
- * We write 0xFF because that is deterministic, which our byte-exact tests need. */
+/* Use null packets (PID 0x1FFF) to fill the final RTP payload without adding
+ * data to the video elementary stream. */
 static void mux_push_null(Mux *m)
 {
     u8 pkt[TS_LEN];
@@ -860,18 +664,8 @@ static void mux_push_null(Mux *m)
     mux_push(m, pkt);
 }
 
-/* END EVERY ACCESS UNIT ON A DATAGRAM BOUNDARY (2026-10-27, measured).
- *
- * multi-screen-server never lets one datagram carry the tail of an access unit
- * and the head of the next: in the car's own capture 16 of 1586 datagrams
- * straddle (the PSI insertions) and the last one is padded with null packets.
- * We straddled 1669 of 8948 and padded nothing, so an AU whose packet count was
- * not a multiple of six left its tail in the buffer until the NEXT AU arrived.
- * With a static map that is most frames: the last picture of every burst sat
- * incomplete on the wire for up to the length of the silence (600-840 ms).
- *
- * So: pad to the datagram boundary, then flush.  Same AUs, same order, same
- * rate; every AU completes on the wire the moment it is emitted. */
+/* Finish each access unit on a datagram boundary. Pad the last payload to the
+ * fixed packet count rather than including the next picture. */
 static void mux_end_au(Mux *m)
 {
     while (m->ndg != 0) mux_push_null(m);
@@ -906,10 +700,7 @@ static void mux_au(Mux *m, const u8 *au, int len, int idr)
     if (want_pcr)
         m->last_pcr_ms = idr || !m->last_pcr_ms || ms - m->last_pcr_ms >= 200
                        ? ms : m->last_pcr_ms + 100;
-    /* CUMULATIVE PAYLOAD BYTES, counted BEFORE the push that may close a
-     * datagram -- so a datagram records the AU bytes it actually carried, and the
-     * emitter's deadline is proportional to real progress rather than to a guess.
-     * PSI packets contribute nothing (they are container, not payload). */
+    /* Advance the payload cursor before a push can close the datagram. */
     m->au_done += (u64)(unsigned)first;
     mux_push(m, pkt);
 
@@ -973,30 +764,10 @@ static int split_annexb(const u8 *d, usize_t n, const u8 **aus, int *alen, int m
     return naus;
 }
 
-/* ------------------------------------------- parameter-set folding (unix mode)
- * The shim stamps the sequence header ahead of every AU as its OWN record:
- *
- *     sink_feed(g_cl_cfg_annexb, ...)   -> record: SPS+PPS          (no VCL)
- *     sink_feed(rbuf, pl, ...)          -> record: the frame        (VCL)
- *
- * A record-per-PES muxer therefore emits two PES per frame:
- *
- *     [PES: SPS+PPS] [PES: IDR] [PES: SPS+PPS] [PES: P] ...
- *
- * Every stream this ECU has ever decoded carried the parameter sets INSIDE the
- * same access unit as the slice -- that is how file mode splits Annex-B (see
- * nal_is_new_au: SPS/PPS before the first slice do not open a new AU).  The
- * 2026-10-26 live run framed them separately and the cluster answered with its
- * "Starting map display..." placeholder.  So: hold a VCL-free record and
- * prepend it to the next record that carries VCL, giving one PES per frame and
- * the same AU boundaries as file mode.
- *
- * Bounded on purpose: the shim re-sends an identical header every frame, so an
- * unconditional append would grow without limit.  A record carrying SPS/PPS
- * REPLACES the pending header when it already holds one of the same kind (that
- * is also what makes an SPS change take effect); anything else (SEI/AUD)
- * appends.  Cap is defensive.
- */
+/* AF_UNIX records do not necessarily coincide with PES boundaries. Cache
+ * non-VCL records and prepend the required parameter sets to the next picture
+ * so each PES carries a complete access unit. Replace repeated SPS/PPS records
+ * rather than accumulating them indefinitely. */
 #define CFG_CAP_MAX (256u * 1024u)
 
 typedef struct { u8 *b; usize_t len, cap; int has_sps, has_pps; } Cfg;
@@ -1049,9 +820,8 @@ static usize_t last_nal_of(const u8 *d, usize_t n, int type)
 }
 
 /* returns 1 when the record was absorbed as a pending header (nothing to send) */
-/* `*changed` = the stored header is DIFFERENT from the one we already held.
- * The caller uses it to decide whether a new sequence header owes a ride on the
- * next VCL access unit (see the FOLD POLICY note above the call site). */
+/* Report parameter changes separately so repeated headers do not trigger a
+ * stream reconfiguration. */
 static int cfg_absorb(Cfg *c, const u8 *rec, usize_t len, int *changed)
 {
     int vcl, sps, pps;
@@ -1065,9 +835,7 @@ static int cfg_absorb(Cfg *c, const u8 *rec, usize_t len, int *changed)
         usize_t off = last_nal_of(rec, len, 7);
         if (off > 0 && off < len) { rec += off; len -= off; }
     }
-    /* Compare BEFORE the supersede block below clears the buffer -- doing it
-     * after makes every repeat look "changed", which silently restored the
-     * old put-a-header-on-every-frame behaviour on the car (2026-10-27). */
+    /* Compare with the cached parameter sets before replacing them. */
     *changed = !(c->len == len && len > 0 && memcmp(c->b, rec, len) == 0);
     if (sps || pps) {
         /* A new/refreshed sequence header supersedes the pending one. */
@@ -1208,24 +976,16 @@ static int read_all_fd(int fd, u8 **buf, usize_t *len)
     return 0;
 }
 
-/* ---------------------------------------------------------------- probe ---
- * Join the group and dump whatever is already on it.  Two uses: *   (1) prove the car's own sender is live and see its exact RTP/SSRC/seq;
- *   (2) capture its datagrams so our output can be diffed against them
- *       byte-for-byte -- the only real oracle for "same container".
- * Writes raw datagrams to --out file:<path>; prints a one-line summary. */
+/* Sample the factory multicast stream for the RTP sequence and 90 kHz clock
+ * used during takeover. Optional file output preserves raw datagrams. */
 typedef struct { u8 addr[16]; unsigned idx; } mreq_t;
 
 /* poll()'s struct, spelled out in both builds (the freestanding one has no
  * <poll.h>).  Used by the pacer loop and by probe's wall-clock bound. */
 typedef struct { int fd_; short ev_, rev_; } pfd_t;
 
-/* ppoll() gives a NANOSECOND timeout, which is what lets the emit deadline be
- * the poll timeout instead of a usleep().  The unit's libc exports it (verified
- * against R8830L_ROOTFS/lib64/libc.so.6), so this is libc-only, no timerfd and no
- * new DT_NEEDED.  Every other build (the macOS desk build, which has no ppoll)
- * rounds the timeout up to poll()'s millisecond: the deadline ARITHMETIC is
- * identical, only the wait granularity differs, and that difference is stated
- * with any desk measurement. */
+/* Linux ppoll accepts nanosecond timeouts. Round up to the next millisecond on
+ * hosts that only provide poll. */
 #if defined(MIB3_UNIT_AARCH64) || defined(__linux__)
 #define PPOLL_(p, n, ts) ppoll((void *)(p), (unsigned long)(n), (const void *)(ts), 0)
 #else
@@ -1300,28 +1060,12 @@ static int probe(const char *dst, int port, const char *out, int count, int seco
     u64 t_start = now_ms(); u64 skipped = 0;
     Seed sample = {0};
     while (count < 0 || n < count) {
-        /* A COUNT-ONLY bound is a trap: while the nav is parked the idle PT=98
-         * beacon alone can fill every slot before the phone ever connects, so the
-         * capture ends holding zero video (cost a whole session 2026-10-27).  So
-         * honour `--probe-secs` as a wall-clock bound, and let --probe-video-only
-         * skip the beacon entirely.
-         *
-         * The timeout on the wait is what makes that bound real: a blocking read()
-         * on a silent group never returns, so the clock was only checked after a
-         * datagram arrived -- i.e. `verify` on a dark group hung for ever. */
+        /* In video-only mode, exclude idle PT=98 beacons from the capture
+         * quota. */
         pfd_t pfd; pfd.fd_ = fd; pfd.ev_ = 1; pfd.rev_ = 0;
         int pr = poll((void *)&pfd, 1, 200);
-        /* THE DEADLINE IS CHECKED EVERY ITERATION, NOT ONLY ON A TIMEOUT
-         * (2026-11-01, found on the car and it cost the whole switch-back).
-         *
-         * This used to sit inside `if (pr == 0)`, i.e. it only ran when poll
-         * TIMED OUT.  The idle beacon on this group is ~750 datagrams/s, so poll
-         * never times out -- and `--probe-secs` therefore never fired.  The
-         * remedy this repo documents for a count-bounded probe ("use
-         * --probe-secs") was itself broken whenever ANY traffic was present,
-         * which on this group is always.  Measured: a probe with a 3 s window was
-         * still running after 8 s, and the hand-back guard was found parked in
-         * pipe_wait behind one that had been alive for two minutes. */
+        /* Check elapsed time even when the socket stays readable. Non-video
+         * traffic can keep waking poll without advancing the sample count. */
         if (seconds > 0 && now_ms() - t_start >= (u64)seconds * 1000ull) {
             say("probe: window elapsed ("); say_int("", seconds); say(" s)\n");
             break;
@@ -1346,7 +1090,7 @@ static int probe(const char *dst, int port, const char *out, int count, int seco
         last_seq = seq; n++;
         if (ofd >= 0) write_raw(ofd, buf, (usize_t)r);
         if (n == 1) {
-            say("probe: first datagram rtp=");
+            say("probe: first datagram rtp="); 
             char hx[40]; int k = 0; const char *H = "0123456789abcdef";
             for (int i = 0; i < 12; i++) { hx[k++] = H[buf[i] >> 4]; hx[k++] = H[buf[i] & 15]; }
             hx[k++] = '\n'; write_raw(STDERR_, hx, k);
@@ -1368,10 +1112,7 @@ static int probe(const char *dst, int port, const char *out, int count, int seco
           say("probe: datagrams per second=");
           say_int("", (long)((n * 1000ull) / el));
       }
-      /* LOGGING AUDIT 2026-10-29: this mode used to stop at --probe-count
-       * (default 200) and print "datagrams=200" with NO elapsed time.  That
-       * number was then read as a rate, and produced a whole session of wrong
-       * "the wire is dark / decaying" conclusions.  Say it out loud instead. */
+      /* Report count-limited captures separately from complete time windows. */
       if (seconds > 0 && el + 50 < (u64)seconds * 1000ull) {
           say("probe: COUNT CAP HIT before the window elapsed -- TRUNCATED; do not read the count as a rate\n");
       }
@@ -1386,23 +1127,14 @@ static int probe(const char *dst, int port, const char *out, int count, int seco
     return 0;
 }
 
-/* THE QUEUE IS THE JITTER BUFFER (2026-10-30).  8 entries was a latency bound
- * for a pass-through pacer; it is not a buffer.  A jitter buffer has to hold
- * the phone's worst measured hole (486 ms, ~9 AUs at 17 fps) plus its bursts,
- * and --jit-ms converts that to entries at run time.  64 is a generous ceiling
- * (~3 MB worst case at 48 KB/frame) and the maxq drain below keeps the depth
- * near the target rather than letting it walk up to the ceiling. */
+/* Bound jitter buffer memory independently of the target depth, which varies
+ * with the input rate. */
 #define QCAP 64
 #define QMAXDRAIN 40
-/* OUTPUT RATE CEILING (2026-10-30).  Used ONLY when draining a backlog.  The
- * car's own stream peaks at 61 datagrams in 25 ms = 1140*61/25 = 2,782 bytes/ms,
- * so 2,000 B/ms (~16 Mbit/s) is deliberately BELOW the reference sender: a
- * catch-up may be fast, never faster than the stream this ECU already renders.
- * It is the bound that lets us drain proportionally without recreating the
- * 169-datagram clump that caused the artifacts. */
+/* Limit the payload rate during catch-up so a backlog cannot turn into a burst
+ * of full-size UDP datagrams. */
 #define OUT_RATE_B_PER_MS 2000u
-/* LATENCY CAP: if the oldest queued frame is older than this, drain at the
- * ceiling above.  This is the number the driver actually feels. */
+/* Accelerate release when the oldest queued frame exceeds this age. */
 #define LAT_CAP_MS 400u
 
 typedef struct {
@@ -1411,20 +1143,8 @@ typedef struct {
     u64 iv_ms;                /* release interval to spread the AU over (0=no) */
 } Pace;
 
-/* ---------------------------------------------------------------- CADENCE
- * What we could not see before: RHYTHM, the gap between one emission and the
- * next.  Latency says how old a frame is when it leaves; depth says how many are
- * waiting; neither says whether the output stutters -- and the gap is exactly
- * what the eye reads as judder.
- *
- * Two rings, both in ms:
- *   cad_arr[]  gap between AUs as the shim hands them to us (source rhythm,
- *              measured here rather than inferred from the phone's telemetry,
- *              which reports over an unknown window)
- *   cad_emi[]  gap between the STARTS of two emissions.  Wider than arr means
- *              the pacer is adding the jitter; equal means it is neutral.
- * Percentiles use the same insertion sort as the `lat:` ring, so the two lines
- * are directly comparable. */
+/* Track arrival and emission intervals independently. The difference between
+ * their distributions separates source jitter from scheduling jitter. */
 #define CAD_N 128
 static u64 cad_arr[CAD_N]; static int cad_arr_i, cad_arr_n;
 static u64 cad_emi[CAD_N]; static int cad_emi_i, cad_emi_n;
@@ -1466,42 +1186,22 @@ static void pace_emit(Pace *p, const u8 *au, usize_t len, int idr)
         cad_last_emi_ms = nowe;
     }
 
-    /* SPREAD THE ACCESS UNIT ACROSS ITS INTERVAL (see INTRA-FRAME RELEASE).
-     * iv_ms == 0 means "no pacing": the catch-up/drain paths, and --no-jit,
-     * which must reproduce the old unthrottled behaviour byte for byte.
-     *
-     * ONE AU IN FLIGHT, ALWAYS.  If the previous one is still being released the
-     * release clock has fallen behind, so its remainder is pushed out now and
-     * counted -- two access units must never interleave on the wire, and one AU's
-     * spread must never make the next AU late. */
-    if (!p->iv_ms) p->m->spread_skipped++;   /* catch-up: whole AU goes at once */
+    /* Finish the previous access unit before reusing its datagram buffer. */
+    if (!p->iv_ms) p->m->spread_skipped++;   /* no requested spread interval */
     if (p->m->dndg) {
-        /* Publish what is already due first: the tail of the previous AU is
-         * normally due at exactly this moment, and draining it as a "collapse"
-         * would misreport a healthy session.  Only a genuine remainder is one. */
+        /* Count a forced drain only for packets still pending after servicing
+         * all deadlines that have already elapsed. */
         emit_pump(p->m, now_ns());
         if (p->m->dndg) emit_drain(p->m, 1);
     }
     p->m->dndg = p->m->dcursor = 0;
     p->m->overrun_seen = 0;
     p->m->au_t0_ns   = now_ns();
-    /* SPREAD BUDGET = A FRACTION OF THE INTERVAL, NOT THE WHOLE THING.
-     *
-     * The budget used to BE the interval, so each AU finished going out exactly
-     * as the next was due: zero margin.  The first session with the cadence line
-     * showed deferred arms firing 2488 times in 120 s -- about once per frame --
-     * and any scheduler hitch or retransmit then landed directly on the output.
-     *
-     * A fraction leaves a cushion, and matches the shape the ECU was designed
-     * for: the car's own nav delivers each frame compactly, then idles.  The
-     * rate ceiling below still bounds the instantaneous rate, so this cannot
-     * re-create a clump.  --spread-pct sweeps it without a rebuild, and the
-     * banner prints the value in force. */
+    /* Reserve part of each frame interval for scheduling jitter before the next
+     * access unit. */
     p->m->au_iv_ms   = p->iv_ms ? ((u64)p->iv_ms * (u64)g_spread_pct) / 100u : 0;
     if (p->iv_ms && p->m->au_iv_ms < 1) p->m->au_iv_ms = 1;
-    /* RATE CEILING: a frame may never leave faster than OUT_RATE_B_PER_MS, no
-     * matter how urgently the release clock wants it gone.  This is what makes a
-     * late frame SPREAD instead of CLUMP. */
+    /* Extend the spread interval for large frames, including during catch-up. */
     { u64 floor_ms = (u64)len / (u64)OUT_RATE_B_PER_MS;
       if (floor_ms < 1) floor_ms = 1;
       if (p->m->au_iv_ms < floor_ms) p->m->au_iv_ms = floor_ms; }
@@ -1520,31 +1220,15 @@ static void pace_emit(Pace *p, const u8 *au, usize_t len, int idr)
 }
 
 /* -------------------------------------------------------------------- main */
-/* File-mode AU table.  1<<14 AUs = ~9 minutes at 30 fps of *synthetic* input
- * (this table is only used by --in <file>, never by the live unix path); the
- * old 1<<18 was 3 MB of BSS in the freestanding unit binary for a bench path.
- * A file with more AUs than this is truncated by split_annexb's maxau guard
- * (as it always was) -- nothing silently misbehaves. */
+/* Bound the access-unit index for file input. Live input uses the jitter queue
+ * instead. */
 #define MAXAU (1 << 14)
 static const u8 *aus[MAXAU];
 static int alen[MAXAU];
 
-/* ===================== THE OUTPUT SOCKET, LATE-BOUND (2026-11-02) ==========
- * WHY THIS IS A FUNCTION AND NOT A STARTUP BLOCK.  Path B used to bind the
- * cluster's UDP source port once, at process start, which forced the whole
- * lifecycle into "park multi-screen-server -> spawn a sender -> it binds ->
- * on disconnect kill it and hand back".  A resident supervisor cannot work
- * that way: it would re-spawn the sender for every phone session, and on
- * WIRELESS CarPlay the phone's socket never closes, so there is no session
- * edge to key on anyway.  Instead the sender lives for the life of the boot,
- * is always attached to the shim's AU socket, and binds the port only when
- * told -- which is also the exact moment the port becomes free.
- *
- *   <ctl> :  "bind <port> [<last_seq> <clock90k> <sample_ms>]" | "unbind"
- *
- * Read at most every 100 ms, from the loops, and acted on only when the text
- * CHANGES -- so a stale file cannot re-bind twice.
- * ========================================================================= */
+/* Monitor control protocol: bind <port> [<last_seq> <clock90k> <sample_ms>] or
+ * unbind. Poll at most every 100 ms and apply only changes to the command text.
+ * UDP ownership is independent of the receiver connection. */
 static char g_host[128];
 static const char *g_ifname = DEF_IFACE;
 static int  g_dport = DEF_PORT;
@@ -1577,10 +1261,8 @@ static int udp_open(void)
     }
     { int lou = 1;  setsockopt(fd, IPPROTO_IPV6_, IPV6_MULTICAST_LOOP_, &lou, sizeof lou); }
     if (g_sport > 0 || (g_src && *g_src)) {
-        /* The receiver only accepts video from the port multi-screen-server
-         * uses, so this bind IS the takeover.  Deliberately NO SO_REUSEADDR:
-         * if MS-S still holds the port we must fail loudly here rather than
-         * silently share it and produce a contested group. */
+        /* The cluster filters by source port. A failed bind must not fall back
+         * to an ephemeral port. */
         in6_t s; memset(&s, 0, sizeof s);
         s.FAMILY_ = AF_INET6_; s.PORT_ = htons((u16)g_sport); SLEN_SET6(s);
         if (g_src && *g_src && inet_pton(AF_INET6_, g_src, &s.ADDR_) != 1) {
@@ -1644,8 +1326,7 @@ static int ctl_poll(void)
     { int m; for (m = 0; m < (int)sizeof g_ctl_last - 1 && b[m]; m++) g_ctl_last[m] = b[m];
       g_ctl_last[m] = 0; }
     if (!strncmp(b, "bind", 4)) {
-        /* The port travels WITH the command, so a supervisor that discovers a
-         * new MS-S port never has to restart this process. */
+        /* Each bind command identifies the current native source port. */
         const char *p = b + 4;
         u64 port;
         Seed seed = {0};
@@ -1671,8 +1352,8 @@ static void output_bind(Mux *m)
     fd = udp_open();
     if (fd < 0) { say("ctl: bind did not happen\n"); return; }
     if (g_ctl_seed.ms) {
-        /* Golf Mk8 leaves a small sequence gap for packets sent while
-         * detaching. Advance both clocks through parking and the IDR wait. */
+        /* Reserve sequence space for packets sent during detachment. Anchor the
+         * media clock to the sample time so the IDR wait advances it too. */
         m->seq = (u16)(g_ctl_seed.seq + 10);
         m->t0_ms = g_ctl_seed.ms;
         m->base_ticks = m->pts_last = g_ctl_seed.ticks;
@@ -1704,16 +1385,13 @@ int mib3_run(int argc, char **argv)
     const char *dst = DEF_DST, *src = 0, *out = 0, *infmt = "annexb";
     int port = DEF_PORT, loop = 0, realtime = 0, fps = 30, do_probe = 0, probe_n = -1;
     int probe_secs = 0, probe_video = 0, seed = 0;
-    int jit_ms = 300;              /* jitter buffer depth (the isochronous clock);
-                                  * 2026-10-30: 500 -> 300 ms.  With the pacer
-                                  * fixed the wire is smooth, and buffer depth is
-                                  * now pure ADDED LATENCY on every interaction. */
+    int jit_ms = 300;              /* initial jitter buffer depth in milliseconds */
     int sport = 0;
     const char *conn_path = DEF_CONN_STATE;   /* see conn_state() above */
     const char *ctl_path = DEF_CTL;           /* "bind <port>" | "unbind"    */
     int monitor = 0;      /* --monitor: own the AU socket, emit only when told */
-    int nofold = 0;      /* regression switch ONLY: pre-2026-10-26 framing */
-    int noidr = 0;       /* regression switch ONLY: no start gate */
+    int nofold = 0;      /* emit parameter records separately */
+    int noidr = 0;       /* allow output before an IDR */
     Mux m; memset(&m, 0, sizeof m);
     m.npk = DEF_NDGRAM; m.ssrc = DEF_SSRC;
     m.tsid = DEF_TSID; m.pmt_pid = DEF_PMT_PID; m.es_pid = DEF_ES_PID; m.pcr_pid = DEF_PCR_PID;
@@ -1728,8 +1406,7 @@ int mib3_run(int argc, char **argv)
         else if (!strcmp(a, "--port") && v) { port = atoi(v); i++; }
         else if (!strcmp(a, "--sport") && v) {
             if (!strcmp(v, "auto")) {
-                say("--sport auto: discovery is pathb/msport.py (it reads /proc/<pid>/fd\n"
-                    "  and /proc/net/udp6 and prints the port); pass --sport <n>.  Refusing to guess.\n");
+                say("--sport auto is unsupported; pass --sport <port> using the native UDP source port.\n");
                 return 2;
             }
             sport = atoi(v); i++;
@@ -1748,27 +1425,23 @@ int mib3_run(int argc, char **argv)
         else if (!strcmp(a, "--realtime")) realtime = 1;
         else if (!strcmp(a, "--probe")) do_probe = 1;
         else if (!strcmp(a, "--seed")) seed = 1;
-        else if (!strcmp(a, "--no-fold")) nofold = 1;   /* bench comparison only */
-        else if (!strcmp(a, "--no-idr-gate")) noidr = 1;/* bench comparison only */
+        else if (!strcmp(a, "--no-fold")) nofold = 1;
+        else if (!strcmp(a, "--no-idr-gate")) noidr = 1;
         else if (!strcmp(a, "--probe-count") && v) { probe_n = atoi(v); i++; }  /* -1 = unlimited (default) */
         else if (!strcmp(a, "--probe-secs") && v) { probe_secs = atoi(v); i++; }
         else if (!strcmp(a, "--probe-video-only")) probe_video = 1;
         else if (!strcmp(a, "--jit-ms") && v) { jit_ms = atoi(v); i++; }
         else if (!strcmp(a, "--no-jit")) jit_ms = 0;
-        /* Spread budget as a fraction of the release interval.  100 restores the
-         * pre-2026-11-02 behaviour exactly (budget == interval, zero cushion). */
+        /* Fraction of the release interval used for datagram pacing. */
         else if (!strcmp(a, "--spread-pct") && v) { g_spread_pct = (u32)atoi(v); i++; }
         else { say("unknown arg"); return 2; }
     }
     if (m.npk < 1 || m.npk > MAX_PKTS) { say("bad --pkts-per-dgram"); return 2; }
-    /* Clamp the spread budget.  20% is the floor because below that the
-     * instantaneous rate approaches the wire ceiling and a drain burst would
-     * start to look like the clump that caused the artifacts; 100% is the
-     * historical behaviour. */
+    /* Clamp the spread fraction to avoid concentrating a frame into a short
+     * burst or overlapping adjacent slots. */
     if (g_spread_pct < 20)  g_spread_pct = 20;
     if (g_spread_pct > 100) g_spread_pct = 100;
-    /* arm the connection-state publisher (see conn_state() above).  "off" leaves
-     * g_conn_path empty and the publisher becomes a no-op. */
+    /* Disable publication when --conn-state is off. */
     if (conn_path && *conn_path && strcmp(conn_path, "off") != 0) {
         usize_t cn = strlen(conn_path);
         if (cn < sizeof g_conn_path) { memcpy(g_conn_path, conn_path, cn); g_conn_path[cn] = 0; }
@@ -1779,8 +1452,7 @@ int mib3_run(int argc, char **argv)
         if (cn < sizeof g_ctl_path) { memcpy(g_ctl_path, ctl_path, cn); g_ctl_path[cn] = 0; }
         else say("--ctl: path too long, control channel disabled\n");
     }
-    /* Stride of one buffered datagram for the emitter (see LOOP-DRIVEN EMISSION).
-     * Set before anything can call the pump. */
+    /* Size the datagram buffer stride from the configured TS packet count. */
     m.drow = RTP_LEN + m.npk * TS_LEN;
     if (do_probe) return probe(dst, port, out, probe_n, probe_secs, probe_video, seed);
 
@@ -1797,13 +1469,12 @@ int mib3_run(int argc, char **argv)
         g_sport = sport;
         g_src   = src;
         if (monitor) {
-            /* The supervisor decides when the port is ours; until then this
-             * process only watches the shim's stream (see the ctl block). */
+            /* Monitor mode accepts input before the supervisor requests a UDP
+             * bind. */
             m.out_fd = -1;
             say("monitor: AU socket only -- the port is taken on 'bind <port>'\n");
         } else {
-            /* MONITOR MODE IS THE SUPERVISOR'S; this is the old behaviour,
-             * kept byte-identical for `play`, the bench and pathb_ctl. */
+            /* Standalone mode opens the output socket immediately. */
             int fd = udp_open();
             if (fd < 0) return (fd == -2) ? 3 : 1;
             m.out_fd = fd;
@@ -1852,18 +1523,8 @@ int mib3_run(int argc, char **argv)
     static u8 *uo = 0; static usize_t ucap = 0;
     Cfg cfg; memset(&cfg, 0, sizeof cfg);
     int streaming = 0;                 /* start gate: 1 once params+IDR were emitted */
-    /* FOLD POLICY (2026-10-27, measured on the car).
-     * The shim re-sends an identical sequence header *before every access unit*,
-     * and the first live build folded it into every frame -- so 90 of 90 PES
-     * carried SPS+PPS+slice.  Neither stream this ECU has ever decoded looks like
-     * that: the car's own nav stream (capture_mss_nav) and our known-good test
-     * pattern (capture_paced_working) both put the parameter sets ONLY on the
-     * access unit that carries an IDR -- (5,7,8) for keyframes, (1,) alone for
-     * everything else.  With a header in front of every frame the cluster decodes
-     * the opening IDR, then never updates the picture again (observed 2026-10-27:
-     * the map grid froze for 1-2 min and then fell back to "Starting map
-     * display...").  So: carry the header only when it is NEW (a real SPS/PPS
-     * change, or the first frame of a connection) or when the AU is an IDR. */
+    /* Prepend SPS/PPS on IDRs and configuration changes. Repeating identical
+     * parameter sets on every predicted frame can stall the cluster decoder. */
     int hdr_pending = 1;
     u64 held = 0, backlog = 0, backlog_aus = 0;
 
@@ -1881,12 +1542,9 @@ int mib3_run(int argc, char **argv)
             if (!loop && frame >= (u64)naus) break;
         }
     } else {
-        /* One boot = one shim, but many connections: the shim reconnects on every
-         * helper restart, decoder restart and phone session.  Exiting at the
-         * first EOF (the pre-2026-10-26 behaviour) killed delivery permanently
-         * for the rest of the boot, so re-accept forever.  `seq` and `t0_ms`
-         * live in Mux and therefore continue across connections: a reset there
-         * would look like a new stream to the receiver mid-flight. */
+        /* Accept subsequent receiver connections without resetting the
+         * transport clock. Re-establish decoder state and PSI on each
+         * connection. */
         say("pacer: jitter-buffer=ADAPTIVE (start ");
         say_num(jit_ms); say(" ms, grows on starvation, shrinks when idle)");
         say("  intra-frame release=ON (loop/ppoll, byte-proportional)\n");
@@ -1896,11 +1554,8 @@ int mib3_run(int argc, char **argv)
         state_publish();            /* nothing is connected yet, say so at once */
         for (;;) {
             int uni = -1;
-            /* NEVER BLOCK IN accept().  In monitor mode a 'unbind' must be
-             * honoured even while no phone is connected -- that is the whole
-             * difference between owning a port for a session and owning it for
-             * a boot.  200 ms is the supervisor's own tick, so nothing is lost
-             * by matching it. */
+            /* Continue servicing unbind commands even when no receiver is
+             * connected. */
             { pfd_t lp; tspec_t lts;
               lp.fd_ = ls; lp.ev_ = 1; lp.rev_ = 0;
               lts.SEC_ = 0; lts.NSEC_ = 200000000L;
@@ -1912,9 +1567,8 @@ int mib3_run(int argc, char **argv)
               state_maybe(0);
             }
             if (uni < 0) continue;
-            /* THE CONNECT EVENT.  Published before a single AU is read, so the
-             * guard's "reconnected, cancel the grace" is never later than the
-             * first frame. */
+            /* Publish connection state independently of the first complete
+             * access unit. */
             conn_state(1);
             m.last_psi_ms = m.last_pcr_ms = 0;
             m.feedback = (Feedback){.fd = uni};
@@ -1933,7 +1587,7 @@ int mib3_run(int argc, char **argv)
             Pace pc; memset(&pc, 0, sizeof pc);
             pc.m = &m; pc.frame = frame;
             u64 next_emit = 0, gaps = 0, last_arrive = 0;
-            /* cadence window state (2026-11-02): see the CADENCE block */
+            /* Per-connection cadence window. */
             int  iv_band = 0;              /* consecutive out-of-band rate samples */
             u64 cad_win_ms = 0;
             u64 cad_prev_ov = 0, cad_prev_sk = 0, cad_prev_df = 0;
@@ -1949,12 +1603,8 @@ int mib3_run(int argc, char **argv)
             for (;;) {
                 pfd_t pf; pf.fd_ = uni; pf.ev_ = 1; pf.rev_ = 0;
                 if (m.feedback.pending) pf.ev_ |= 4; /* POLLOUT only for a queued 'K' */
-                /* THE NEXT DATAGRAM'S DEADLINE IS THE POLL TIMEOUT (2026-10-30).
-                 * ppoll takes a nanosecond timespec, so a datagram due in 0.4 ms
-                 * is waited for exactly instead of being rounded up to poll()'s
-                 * millisecond, and nothing is slept for inside a write.  Capped at
-                 * the loop's historical 2 ms so the release clock, the arrival
-                 * meter and EOF detection keep their previous cadence. */
+                /* Use the next datagram deadline as the poll timeout so input
+                 * remains readable between packet releases. */
                 tspec_t pto;
                 { u64 to = emit_timeout_ns(&m);
                   pto.SEC_  = (long)(to / 1000000000ull);
@@ -1964,19 +1614,10 @@ int mib3_run(int argc, char **argv)
                 if (pr > 0 && (pf.rev_ & (8 | 16 | 32))) break; /* ERR/HUP/NVAL */
                 if (m.feedback.pending && (pf.rev_ & 4)) feedback_send(&m.feedback);
 
-                /* THE SUPERVISOR'S HAND ON THE PORT (2026-11-02).  Polled here
-                 * because this is where the queue lives: a bind must start from
-                 * a clean queue and a fresh IDR, and an unbind must not leave a
-                 * half-emitted frame behind. */
-                /* PUBLISH ON EVERY TICK, BOUND OR NOT (2026-11-02, found on the
-                 * car).  `au` was only published from the UNBOUND branch, so while
-                 * we owned the port the state file froze: the supervisor saw "no
-                 * access unit" for its whole grace, handed the cluster back, and
-                 * the unbind published the accumulated jump -> it took it again.
-                 * Measured flap on the glass: takeover 1.1-1.8 s, ACTIVE 2.0 s,
-                 * release 2.0-2.6 s, repeat, with `au` jumping ~170 per cycle.
-                 * state_maybe() is its own 200 ms gate, so this is at most 5
-                 * writes/s and never per frame. */
+                /* Apply ownership changes in the loop that owns the jitter
+                 * queue. */
+                /* Publish input progress even while unbound. The supervisor
+                 * needs fresh video before it can request takeover. */
                 state_maybe(0);
                 { int act = ctl_poll();
                   if (act == 1 && m.out_fd < 0) {
@@ -1995,56 +1636,21 @@ int mib3_run(int argc, char **argv)
                   }
                 }
 
-                /* ================== ISOCHRONOUS RELEASE CLOCK ==================
-                 * Path B forwards the phone's TIMING as well as its pictures, and
-                 * the phone is bursty: 17.15 fps, cadence stray 83 % p95, and
-                 * fourteen silences of 350-490 ms in 20 s.  The car's own stream
-                 * has no gap over 20 ms, because MS-S re-encodes on a ~100 ms
-                 * clock; MHI2 writes to a MOST isochronous channel.  Both
-                 * guarantee the receiver is never starved.  This provides the
-                 * same guarantee in software:
-                 *
-                 *   clock  = the phone's long-run average interval, so the
-                 *            buffer neither drains nor grows over time;
-                 *   buffer = absorbs the short-run variance (bursts and holes)
-                 *            up to --jit-ms.
-                 *
-                 * Swapping those two -- clock from the latest interval -- walks
-                 * the buffer to empty or to maximum latency.  It must run every
-                 * poll iteration; the original bug was emission sitting inside
-                 * the arrival branch.
-                 *
-                 * A pause longer than --jit-ms drains the buffer and the wire
-                 * goes quiet.  Deliberate: repeating the last frame was measured
-                 * and refuted (429 repeats, and a repeated P-frame re-uses
-                 * frame_num). Recovery comes from a fresh phone IDR. */
+                /* Run the release clock on every poll iteration, independent of
+                 * arrivals. The jitter queue absorbs short gaps; once empty,
+                 * wait for new input rather than replaying predicted frames
+                 * with duplicate frame numbers. */
                 { u64 now2 = now_ms();
 
-                  /* ---- ARRIVAL RATE METER ------------------------------------
-                   * The clock must follow the phone's LONG-RUN rate.  A mean of
-                   * gaps cannot do that on a bursty source: the many short gaps
-                   * dominate and the few holes barely count, so it reads fast.
-                   * Measured on the car: gap-average said 65 ms while the stream
-                   * truly sustained 74.6 ms -- we released 15% too fast, drained
-                   * the buffer and starved, which is exactly the 4 remaining
-                   * stalls.  Counting arrivals over a time window gives the rate
-                   * the source actually sustained. */
+                  /* Estimate sustained frame cadence over a time window rather
+                   * than extrapolating from individual burst intervals. */
                   if (rt_n && rt_t0) {
                       u64 win = now2 - rt_t0;
                       if (win >= 1000) {
                           u64 ivm = win / rt_n;
-                          /* HYSTERESIS ON THE CLOCK (2026-11-02).
-                           * The interval used to be re-adopted every window, so
-                           * it moved at least once a second on measurement noise
-                           * alone -- and the interval is what the eye reads as
-                           * judder.  We have no vsync to lock to, so the clock
-                           * only moves when it must:
-                           *   within +/-10%      -> ordinary variation, ignore
-                           *   outside that band  -> must hold for two windows
-                           *   then adopt by blending, so it cannot jump
-                           * Cost: up to ~2 s to follow a genuine rate change.
-                           * Deliberate -- transients belong to the depth
-                           * controller and the latency cap, not here. */
+                          /* Ignore variations within 10%. Blend in a new
+                           * interval only after two consecutive windows outside
+                           * the band. */
                           if (!iv_out) {
                               iv_out = ivm;
                           } else {
@@ -2070,38 +1676,13 @@ int mib3_run(int argc, char **argv)
                   if (jit_tgt < 2)  jit_tgt = 2;
                   if (jit_tgt > jit_max) jit_tgt = jit_max;
 
-                  /* ---- DEPTH CONTROLLER --------------------------------------
-                   * Depth is held by the RATE, not by the queue: emitting at
-                   * exactly the source's rate holds whatever depth we have.  So
-                   * the target is maintained by nudging the clock:
-                   *   below target -> release 12% slower (refill; and during a
-                   *                   phone hole this also stretches our frames
-                   *                   across the silence, which is the point)
-                   *   above target -> release 12% faster (drain a burst)
-                   * That is a P-controller on buffer depth, and it is what makes
-                   * the buffer ADAPTIVE instead of a permanent latency tax. */
-                  /* PROPORTIONAL DRAIN + HARD LATENCY CAP (2026-10-30, measured).
-                   *
-                   * Latency was measured at p50 317 ms calm and 1.5 s during a
-                   * zoom.  The cause is the queue: after a scene change the phone
-                   * flushes a burst, and releasing it at the SOURCE rate takes
-                   * queue_depth x interval to clear -- 25 frames x 60 ms = 1.5 s,
-                   * which is exactly what was measured.  Halving the interval when
-                   * the queue is merely "over target" is far too timid.
-                   *
-                   * So: release faster in proportion to how deep the queue is, and
-                   * if the oldest frame is older than LAT_CAP_MS, go flat out.
-                   * "Flat out" is bounded by OUT_RATE_B_PER_MS inside pace_emit,
-                   * so draining can never recreate the clump that caused the
-                   * artifacts. */
+                  /* Adjust frame spacing to regulate queue depth. Above target,
+                   * scale the interval by target/depth; below target, lengthen
+                   * it to refill the queue. */
                   u64 iv = iv_out ? iv_out : 40;
-                  /* HYSTERESIS ON THE DEPTH CORRECTION (2026-11-02).
-                   * Near the target, target/queue hovers around 1.0 and its NOISE
-                   * is multiplied straight into the interval: qn of 9/10/11 used
-                   * to produce three different intervals in three consecutive
-                   * frames.  Correct only when the queue is more than 20% off
-                   * target.  For a small target the band is small, which is
-                   * right -- a 2-frame buffer cannot afford to react slowly. */
+                  /* A 20% dead band prevents small depth changes from
+                   * modulating the frame rate. Excessive frame age overrides
+                   * the depth correction. */
                   if (jit_tgt > 0) {
                       u64 tgt     = (u64)jit_tgt;
                       u64 hi_band = tgt + tgt / 5;
@@ -2120,9 +1701,8 @@ int mib3_run(int argc, char **argv)
                   if (streaming && !conn_t0) conn_t0 = now2;
                   if (!next_emit) next_emit = now2;
 
-                  /* PRE-ROLL: fill to the target before the first emit.  Bounded
-                   * in wall time, so a slow-starting phone cannot hold the
-                   * picture off the screen for ever. */
+                  /* Bound pre-roll so a slow input cannot postpone the first
+                   * frame indefinitely. */
                   if (jit_ms && qn > 0 && !jit_started && qn >= jit_tgt) {
                       jit_started = 1;
                       say("jit: pre-roll reached target "); say_int("", jit_tgt);
@@ -2145,22 +1725,9 @@ int mib3_run(int argc, char **argv)
                       say(" tgt="); say_int("", jit_tgt);
                       say(" iv="); say_int("", (long)iv); say(" ms\n");
                   }
-                  /* ---- CADENCE WINDOW (2026-11-02) --------------------------
-                   * One line every 2 s answering the question we have never been
-                   * able to answer: what rhythm are we actually delivering, and
-                   * what did it cost to deliver it.
-                   *
-                   *   arr  gap between AUs as the shim handed them to us
-                   *   emi  gap between our emissions; wider than arr = the pacer
-                   *        is the source of the jitter, equal = it is not
-                   *   seqgap/lost  frames the shim sent that never arrived here
-                   *   ovr/skip/defer  catch-up paths taken THIS window.  These
-                   *        used to print only when the AU socket closed, which
-                   *        never happens in a live session, so the field value
-                   *        was never once read (PATHB_STABLE_20261030).
-                   * `au`/`out` are window deltas too: they are the accounting
-                   * that reconciles against the shim's own `helper AUs total`.
-                   */
+                  /* Compare arrival and emission percentiles over the same
+                   * two-second window as sequence gaps, completed frames and
+                   * pacing overruns. */
                   if (now2 - cad_win_ms >= 2000) {
                       u64 a50, a95, amx, e50, e95, emx;
                       u64 d_ov = m.spread_overruns - cad_prev_ov;
@@ -2204,12 +1771,9 @@ int mib3_run(int argc, char **argv)
                   }
 
                   if (streaming && jit_started && qn > 0 && now2 >= next_emit) {
-                      /* ONE FRAME ON THE WIRE AT A TIME (2026-10-30, measured).
-                       * Arming the next AU while the previous one is still being
-                       * released used to flush the remainder instantly -- the same
-                       * clump as the overrun path.  Wait for it instead: it keeps
-                       * its rate, and the next release is deferred by half a slot
-                       * (deferred, never dropped). */
+                      /* Defer the next frame while the preceding access unit is
+                       * still being paced. Arming it early would force an
+                       * immediate drain. */
                       if (m.dndg) {
                           emit_pump(&m, now_ns());
                           if (m.dndg) {
@@ -2218,19 +1782,13 @@ int mib3_run(int argc, char **argv)
                           }
                       }
                       if (!m.dndg) {
-                          /* CATCH-UP MEANS "FASTER", NOT "UNSPACED".  Emitting a
-                           * whole frame at once because the queue is over target
-                           * is what produced 169 datagrams inside one 25 ms
-                           * window.  When behind, halve the interval and keep
-                           * spreading.  --no-jit stays the UNSPACED control. */
+                          /* Catch up by shortening the interval while retaining
+                           * datagram pacing. */
                           pc.iv_ms = !jit_ms ? 0
                                    : ((jit_tgt && qn > jit_tgt + 3)
                                           ? (iv > 2 ? iv / 2 : iv) : iv);
-                          /* LATENCY, MEASURED (2026-10-30): how long this frame sat
-                           * in OUR buffer before it reached the wire.  This is the
-                           * share of the "it takes a second to react" complaint
-                           * that belongs to us -- everything else is the phone's
-                           * re-render and its own encoder queue. */
+                          /* Measure queue residence time separately from
+                           * encoder and network latency. */
                           { u64 l = now2 - qarr[qh];
                             lat_ring[lat_i & 63] = l;
                             lat_i++;
@@ -2244,10 +1802,8 @@ int mib3_run(int argc, char **argv)
                       }
                   } else if (streaming && jit_started && qn == 0 &&
                              now2 >= next_emit) {
-                      /* STARVED TICK: the buffer could not cover a hole.  Count
-                       * it, keep the clock's phase, and GROW the target -- a hole
-                       * we failed to cover is the only honest evidence that the
-                       * buffer is too shallow for this phone session. */
+                      /* Preserve the release phase on underrun and increase the
+                       * target depth to absorb longer input gaps. */
                       underruns++;
                       starve_at = now2;
                       next_emit = now2 + iv;
@@ -2260,17 +1816,15 @@ int mib3_run(int argc, char **argv)
                       }
                   } else if (streaming && jit_started && jit_tgt > jit_min &&
                              now2 - starve_at > 4000 && now2 - last_shrink > 2000) {
-                      /* ...and give latency back once the phone behaves. */
+                      /* Reduce buffering after a stable interval. */
                       jit_tgt--;
                       last_shrink = now2;
                       say("jit: shrink -> "); say_int("", jit_tgt);
                       say(" AU(s) after 4 s without starvation\n");
                   }
 
-                  /* DEPTH BOUND: drain ahead of the clock rather than let the
-                   * buffer walk up towards QCAP (which would be seconds of
-                   * latency).  It still SPREADS at the faster interval -- a deep
-                   * queue is not a reason to clump. */
+                  /* Drain excess depth at a shorter interval without disabling
+                   * packet pacing. */
                   if (qn > QMAXDRAIN) {
                       pc.iv_ms = !jit_ms ? 0 : (iv > 2 ? iv / 2 : iv);
                       while (qn > QMAXDRAIN) {
@@ -2283,21 +1837,14 @@ int mib3_run(int argc, char **argv)
                   }
                 }
 
-                /* ================= LOOP-DRIVEN EMISSION ======================
-                 * Runs EVERY iteration, sits BEFORE the read side, and never
-                 * blocks (bounded writes), so arrivals are still read while the
-                 * wire is paced -- which is the whole reason the sleep moved out
-                 * of the write path.  Placed after the release clock so an AU
-                 * armed in this iteration can publish immediately. */
+                /* Service due datagrams before reading input, including the
+                 * first packet of a newly scheduled access unit. */
                 emit_pump(&m, now_ns());
 
                 if (ready) {
                 u8 hdr[MIB3_HELP_HDRLEN];
-                /* LOOP THE 16 HEADER BYTES.  A stream socket may split them
-                 * across reads; the old single read() treated any
-                 * short read as a dead connection and threw away a healthy
-                 * session (and its reference chain) for nothing.  The body below
-                 * already loops exactly like this. */
+                /* AF_UNIX stream reads may split the 16-byte header at any byte
+                 * boundary. */
                 long r = 0; usize_t gh = 0;
                 while (gh < MIB3_HELP_HDRLEN) {
                     r = read(uni, hdr + gh, MIB3_HELP_HDRLEN - gh);
@@ -2311,15 +1858,8 @@ int mib3_run(int argc, char **argv)
                 }
                 u32 magic, len; u64 rseq;
                 memcpy(&magic, hdr, 4); memcpy(&len, hdr + 4, 4); memcpy(&rseq, hdr + 8, 8);
-                /* SEQ GAPS = FRAMES LOST ON THE SHIM->SENDER HOP (2026-11-02).
-                 * The shim already stamps a monotone sequence per AU and we used
-                 * to discard it (`(void)rseq`).  A jump > 1 is a picture the shim
-                 * sent that never arrived here.  This is the one hop with no
-                 * counter on the far side, so counting it closes the accounting
-                 * chain: phone -> shim (shim's own AU count) -> us (here) ->
-                 * wire (RTP loss).  Every frame is now accounted for at every
-                 * boundary, which is what "did the phone send it or did we lose
-                 * it" actually requires. */
+                /* Record sequence gaps on the receiver-to-sender socket
+                 * separately from RTP packet loss. */
                 if (rseq) {
                     if (cad_seq_last && rseq > cad_seq_last + 1) {
                         cad_seq_gaps++;
@@ -2353,34 +1893,27 @@ int mib3_run(int argc, char **argv)
                 /* arrival-gap accounting: this is the evidence the pacer acts on */
                 u64 nar = now_ms();
                 if (last_arrive && nar - last_arrive > 250) gaps++;
-                /* ...and the RHYTHM of those arrivals (2026-11-02), which is the
-                 * number we have never had.  A 1 s cap keeps a genuine pause out
-                 * of the distribution -- a silence is not a frame interval. */
+                /* Exclude long pauses from the frame interval distribution. */
                 if (last_arrive) {
                     u64 d = nar - last_arrive;
                     if (d <= 1000) cad_push(cad_arr, &cad_arr_i, &cad_arr_n, d);
                 }
                 last_arrive = nar;
 
-                /* COUNT EVERY AU THE SHIM HANDS US, BOUND OR NOT (2026-11-02).
-                 * In monitor mode the phone is streaming but the cluster is not
-                 * ours yet; this counter is how the supervisor learns that a
-                 * session exists at all.  A SOCKET CANNOT TELL IT: on wireless
-                 * CarPlay the phone's TCP connection stays ESTABLISHED after the
-                 * phone leaves, so "open" outlives the session by hours. */
+                /* Count input before the binding check so the supervisor can
+                 * detect a live stream in monitor mode. */
                 g_au_in++;
                 if (m.out_fd < 0) {
-                    /* Queueing while unbound would only build stale latency for
-                     * a port we do not own; drop it and keep the config. */
+                    /* Keep codec configuration but do not queue stale frames
+                     * while unbound. */
                     state_maybe(0);
                     continue;
                 }
 
                 /* START GATE: hold until params + an IDR are both in hand. */
-                /* ARRIVAL-RATE METER sample.  It MUST be here, after the fold
-                 * check above: parameter-set records are not frames, and counting
-                 * them would inflate the rate for exactly the streams that carry
-                 * their headers on every keyframe. */
+                /* Only picture records contribute to the frame rate.
+                 * Configuration records share the input socket but have no
+                 * presentation time. */
                 if (!rt_t0) rt_t0 = nar;
                 rt_n++;
                 int idr = au_has_idr(uo, (usize_t)len);
@@ -2424,11 +1957,8 @@ int mib3_run(int argc, char **argv)
                 if (!noidr && qn > 3) {
                     long pend = pending_bytes(uni);
                     if (pend > (long)MAX_PENDING) {
-                        /* COUNT WHAT WE DISCARD: resetting the queue used
-                         * to drop up to QCAP access units with no counter
-                         * anywhere -- a high-drain session could masquerade as
-                         * lossless.  The AUs are the number that reconciles
-                         * against the shim's `helper AUs total`. */
+                        /* Account for all discarded frames before resetting the
+                         * queue and waiting for a fresh IDR. */
                         backlog_aus += (u64)qn;
                         qh = 0; qn = 0;
                         streaming = 0;
@@ -2442,10 +1972,6 @@ int mib3_run(int argc, char **argv)
                 }
                 }   /* end: a record was ready */
 
-                /* THE EMIT CLOCK IS NOT HERE ANY MORE.  Emission used to live
-                 * inside this arrival branch, which is exactly why the wire went
-                 * silent whenever the phone did.  It now runs at the top of the
-                 * poll loop -- see "ISOCHRONOUS RELEASE CLOCK" there. */
             }
             frame = pc.frame;
             close(uni);
@@ -2456,10 +1982,8 @@ int mib3_run(int argc, char **argv)
             conn_state(0);
             say("conn close frame="); say_int("", (long)frame);
             say("  arrival-gaps>250ms="); say_int("", (long)gaps);
-            /* The numbers that say whether the emulation is working.  starved
-             * ticks and depth-drains measure the isochronous clock; spread-
-             * overruns is the new one -- a spread that ran past its slot and had
-             * to be collapsed.  All should be ~0 on a healthy session. */
+            /* Separate queue starvation and depth correction from packet pacing
+             * overruns. */
             say("  jit: starved-ticks="); say_int("", (long)underruns);
             say("  depth-drains="); say_int("", (long)overflow_drains);
             say("  spread-overruns="); say_int("", (long)m.spread_overruns);
@@ -2490,9 +2014,8 @@ int mib3_run(int argc, char **argv)
 }
 
 #if defined(MIB3_UNIT_AARCH64)
-/* Freestanding entry: the unit's ld has no crt for us.  A raw asm stub avoids
- * a compiled prologue moving sp before we read the kernel's argv, and works
- * with both clang and gcc. */
+/* Read argc and argv from the initial AArch64 stack before a compiler-generated
+ * prologue can change SP. */
 __asm__(
     ".text\n"
     ".global _start\n"

@@ -47,8 +47,8 @@ final class CarplaySettings {
 
     private CarplaySettings(){}
 
-    static int[] kinds(){return new int[]{CENTER_MAP,SAFE_AREA,VIEW,POSITION,SPEED_LIMIT,COMPASS,ETA,RECONNECT,RESET,
-        PRESET,INSET_TOP,INSET_BOTTOM,INSET_LEFT,INSET_RIGHT};}
+    static int[] kinds(){return new int[]{CENTER_MAP,PRESET,SAFE_AREA,VIEW,POSITION,SPEED_LIMIT,COMPASS,ETA,RECONNECT,RESET,
+        INSET_TOP,INSET_BOTTOM,INSET_LEFT,INSET_RIGHT};}
     static boolean owns(int kind){return kind>=PAGE&&kind<=INSET_RIGHT;}
     static boolean ownsInset(int kind){return kind>=INSET_TOP&&kind<=INSET_RIGHT;}
     static boolean isBoolean(int kind){return kind==CENTER_MAP;}
@@ -62,10 +62,8 @@ final class CarplaySettings {
         load();
         if(kind==PAGE)return available()&&providerSelected();
         if(!available()||!providerSelected())return false;
-        if(kind==SAFE_AREA)return !centerMap;
+        if(kind==SAFE_AREA||ownsInset(kind))return preset==CUSTOM_PRESET;
         if(kind==RECONNECT)return reconnectStatus==null;
-        if(kind==PRESET)return !centerMap;
-        if(ownsInset(kind))return !centerMap&&preset==CUSTOM_PRESET;
         return true;
     }
     static String shortLabel(int kind){
@@ -158,7 +156,6 @@ final class CarplaySettings {
         }else if(kind>=SPEED_LIMIT&&kind<=ETA){
             int at=kind-SPEED_LIMIT+2;if(scene[at]==index)return;scene[at]=index;
         }else if(ownsInset(kind)){
-            if(preset!=CUSTOM_PRESET)return;
             int at=kind-INSET_TOP;int[] next=insets.clone();next[at]=index;
             try{validateInsets(next);}catch(IllegalArgumentException invalid){message="maps.status.margins";revision++;return;}
             if(Arrays.equals(next,insets))return;

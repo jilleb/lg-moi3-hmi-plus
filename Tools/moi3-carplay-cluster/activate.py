@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""Enable only the stock LG CarPlay display interfaces for this boot.
+"""Load the cluster receiver into the running CarPlay service with dlopen.
 
-Derived from the MU1940 AltScreen loader. No receiver executable is replaced,
-no addresses are scanned, and an unknown or already redirected slot aborts
-activation. An installed receiver stays resident but inert without /display.
+Validate the firmware and the three display relocation slots before routing
+calls to the receiver. Verify each write and roll back partial updates.
+The display profile gates secondary display negotiation between sessions.
 """
 from __future__ import print_function
 

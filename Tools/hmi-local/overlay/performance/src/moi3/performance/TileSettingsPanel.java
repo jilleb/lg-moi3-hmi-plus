@@ -427,8 +427,7 @@ final class TileSettingsPanel {
             if(kind==CarplayTrialSettings.KIND)return page==ClusterSettingsNavigation.CLUSTER&&!CarplaySettings.available();
             if(CarplaySettings.owns(kind)){
                 if(kind==CarplaySettings.PAGE)return page==ClusterSettingsNavigation.CLUSTER&&CarplaySettings.available();
-                if(kind==CarplaySettings.SAFE_AREA)return page==ClusterSettingsNavigation.CARPLAY_PAGE;
-                if(kind==CarplaySettings.PRESET||CarplaySettings.ownsInset(kind))return page==ClusterSettingsNavigation.CARPLAY_SAFE_AREA_PAGE;
+                if(CarplaySettings.ownsInset(kind))return page==ClusterSettingsNavigation.CARPLAY_SAFE_AREA_PAGE;
                 return page==ClusterSettingsNavigation.CARPLAY_PAGE;
             }
             if(subjectPage(kind)>=0||kind==RESET_TILES)return page==ClusterSettingsNavigation.TILES;

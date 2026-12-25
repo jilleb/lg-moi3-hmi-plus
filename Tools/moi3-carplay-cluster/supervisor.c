@@ -1,5 +1,15 @@
-/* The AA worker keeps its two-provider contract. We own the native UDP
- * source port only between a proven input stream and a verified handback. */
+/*
+ * Coordinate CarPlay activation, cluster transport and steering wheel input.
+ *
+ * Start the sender in monitor mode. Require fresh H.264 access units before
+ * detaching native navigation. The sender acknowledges the requested UDP
+ * source port with bound=<port>; ready=1 separately confirms that it finished
+ * writing a complete IDR on that binding.
+ *
+ * Stop the wheel watcher and reap the socket owner before restoring the
+ * native route. Retain the journal until MS-S confirms encoder activation,
+ * including when recovery resumes after a supervisor restart.
+ */
 #define _GNU_SOURCE
 #include "settings.h"
 #include "handover.h"

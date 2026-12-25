@@ -78,9 +78,17 @@ PY
 
 ## Optional CarPlay cluster worker
 
-Build `Tools/moi3-carplay-cluster` with an AArch64 Linux toolchain targeting the unit's glibc 2.23 or older. The installed activation script uses the unit's `python`. Before the release builder generates manifests, run `make stage CLUSTER=/absolute/path/to/staged/system/cluster` once against a writable copy of the complete Android Auto payload. Keep the executables labeled `common::bin` and the receiver `common::lib`. Regenerate `cluster/SHA256SUMS` and the release manifest. Do not stage directly onto an installed release.
+Build `Tools/moi3-carplay-cluster` with an AArch64 Linux toolchain targeting glibc 2.23 or older. Use curl 7.61.0 and json-c 0.12 development headers and point the linker at the firmware's `/usr/lib64` and `/lib64` in the SDK. Only `carplay-supervisor` links `libcurl.so.4` and `libjson-c.so.2`. Both are already installed on MU1940 and MU1988; do not package copies. For a development system with unversioned linker names, override `RSI_LIBS='-lcurl -ljson-c'`.
+
+The installed activation script uses the unit's `python`. Before the release builder generates manifests, run `make stage CLUSTER=/absolute/path/to/staged/system/cluster` once against a writable copy of the complete Android Auto payload. Keep the executables labeled `common::bin` and the receiver `common::lib`. Regenerate `cluster/SHA256SUMS` and the release manifest. Do not stage directly onto an installed release.
 
 The worker checks the entire MU1940 or MU1988 receiver set, not just the displayed software version. Only selecting CarPlay permits live activation. This changes `FailureAction` for `carplay.service` alone until reboot; it neither replaces the executable nor restarts a factory service. Bonjour and iAP2d retain their factory reboot policies. Check registration, SMACK, phone negotiation, navigation recovery and source switching on a parked unit before distribution.
+
+### CarPlay worker attribution
+
+- [aslaniar/mib3-carplay-cluster](https://github.com/aslaniar/mib3-carplay-cluster): secondary display receiver and RTP sender (`942df81`), steering wheel input and renderer polling (`591d954`, `f5d69a2`).
+- [blc1996/mib3-carplay-cluster](https://github.com/blc1996/mib3-carplay-cluster): video pacing and MQB Evo cluster handover (`e46434af`).
+- MU1940 AltScreen and HMI+ contributors: receiver activation, native route validation and recovery, and UDP source port discovery.
 
 ## Verify and package
 

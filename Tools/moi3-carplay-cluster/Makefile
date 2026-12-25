@@ -2,6 +2,8 @@
 CFLAGS ?= -O2 -Wall -Wextra
 COMMON = $(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu11
 PROGRAMS = carplay-receiver.so carplay-sender carplay-supervisor
+WORKER = handover.c wheel.c rsi.c
+RSI_LIBS ?= -l:libcurl.so.4 -l:libjson-c.so.2
 
 .PHONY: all stage clean
 all: $(PROGRAMS)
@@ -12,8 +14,8 @@ carplay-receiver.so: receiver.c carplay.h
 carplay-sender: sender.c carplay.h
 	$(COMMON) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
-carplay-supervisor: supervisor.c handover.c wheel.c carplay.h settings.h handover.h
-	$(COMMON) -o $@ supervisor.c handover.c wheel.c $(LDFLAGS) $(LDLIBS)
+carplay-supervisor: supervisor.c $(WORKER) carplay.h settings.h handover.h rsi.h
+	$(COMMON) -o $@ supervisor.c $(WORKER) $(LDFLAGS) $(RSI_LIBS) $(LDLIBS)
 
 # Stage once, in a writable PRE-packaging copy of system/cluster. The private
 # release builder must generate the inner and outer manifests after staging.

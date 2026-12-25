@@ -1,14 +1,25 @@
-/* LG MOI3 secondary display receiver. Adapted from aslaniar/mib3-carplay-cluster
- * (942df81) and the MU1940 AltScreen port. Only the three display entry points
- * are interposed. Always call the factory main-screen implementation; send
- * compressed cluster access units to the out-of-process RTP sender. */
+/*
+ * CarPlay secondary display receiver.
+ *
+ * The activation loader redirects three ELF relocation slots for display
+ * registration, server information and session setup. Resolve the factory
+ * handlers with RTLD_NEXT, falling back to RTLD_DEFAULT. Keep primary display
+ * rendering in the factory implementation.
+ *
+ * Advertise a cluster display in /info and negotiate a separate type-111
+ * stream during SETUP. Convert H.264 configuration and access units to Annex B
+ * and forward length-framed records over AF_UNIX to the RTP sender.
+ *
+ * The cluster session thread owns display commands. The input listener queues
+ * requests rather than retaining a session pointer across reconnects.
+ */
 #include "carplay.h"
 
 typedef unsigned char      u8;
 typedef unsigned int       u32;
 typedef unsigned long      u64;
 typedef long               s64;
-static u64 mono_ms(void);          /* defined below; used by the lossless AU hop */
+static u64 mono_ms(void);
 typedef long               ssize_t_;
 
 /* CF types (opaque) */
@@ -54,9 +65,8 @@ static void *R(const char *name)
 /* ---- minimal string/format helpers (no libc stdio) ----------------------- */
 
 typedef struct { char *p; unsigned long cap, n; } buf;
-/* NB: n must never exceed cap, or logline()'s write(fd,mem,n) would read past
- * the fixed stack buffer.  Saturate (drop overlong tails) instead of counting
- * bytes we did not store.  Callers NUL-terminate explicitly after building. */
+/* Bound the recorded length as well as the writes. logline() passes the length
+ * directly to write(); callers add their own NUL terminator. */
 static void bch(buf *b, char c){ if (b->n < b->cap){ b->p[b->n]=c; b->n++; } }
 static void bs(buf *b, const char *s){ unsigned long i=0; while(s && s[i]) bch(b,s[i++]); }
 static void bu64(buf *b, u64 v, int base, int minw){
@@ -101,9 +111,8 @@ static u64 env_num(const char *name, u64 dflt); /* defined after the CF section 
 #define SO_SNDBUF_  7
 static int hlp_fd = -1;
 static unsigned long hlp_seq = 0, hlp_sent = 0, hlp_drop = 0, hlp_conns = 0;
-/* the granted SO_SNDBUF of the live helper socket (0 = unknown).  The send-side
- * buffer is what decides whether a decoder that pauses ~100 ms turns into a
- * dropped AU, and it is the one hop with no other counter. */
+/* Effective SO_SNDBUF for the current sender connection, or zero if unknown.
+ * This limits the burst the socket can absorb while the sender is stalled. */
 static int hlp_sndbuf = 0;
 
 static int  hlp_eagain = 0;          /* consecutive EAGAINs since the last success */
@@ -165,7 +174,7 @@ static int helper_connect(void){
         hlp_sndbuf = got;
         logkv("sink","helper sndbuf granted",(u64)(u32)got,0);
         if (got < 425984) /* 2*208KB: the pre-bring_up ceiling */
-          logline("sink","helper sndbuf CLAMPED -- raise net.core.wmem_max (bring_up.sh does it) or AUs will drop here");
+          logline("sink","sender SO_SNDBUF below requested size; check net.core.wmem_max");
       } }
   }
   hlp_fd = fd; hlp_conns++;
@@ -177,7 +186,6 @@ static int helper_connect(void){
 
 #define MIB3_MSG_DONTWAIT 0x40
 
-/* (time() and env_num() are declared at the top of the sink block.) */
 
 static void hlp_drop_log(const char *why){
   static long last_log = 0;
@@ -196,25 +204,20 @@ static long send_all(int fd, const void *p, unsigned long n, int wait_ms)
   unsigned long off = 0;
   u64 deadline = mono_ms() + (u64)(wait_ms > 0 ? wait_ms : 0);
   int spins = 0;
-  /* ITERATION BOUND: the wall clock is the primary bound, but a process with NO
-   * clock at all (mono_ms()==0 forever -- the trap that hung the audit bench's
-   * hostile-peer run) would never expire the deadline.  Cap the EAGAIN wait at
-   * 100 iterations x 20 ms = 2 s hard, independent of the clock, so the receiver
-   * thread can never spin forever on this hop. */
+  /* Bound EAGAIN retries independently of the monotonic deadline so a failed
+   * clock read cannot block the session thread indefinitely. */
   while (off < n){
     long r = send(fd, b + off, n - off, MIB3_MSG_NOSIGNAL|MIB3_MSG_DONTWAIT);
     if (r > 0){ off += (unsigned long)r; continue; }
     if (r < 0 && SHIM_ERRNO == 4 /*EINTR*/){
-      /* A signal through carplay is routine; it interrupts nothing.  The old
-       * code fell through to the fatal path below and helper_close()d for it --
-       * a socket churn on every stray signal. */
+      /* Retry EINTR without discarding the partially written record. */
       continue;
     }
     if (r < 0 && SHIM_ERRNO == 11 /*EAGAIN*/){
       struct pollfd { int fd; short ev; short rev; } pf;
       extern int poll(void*, unsigned long, int);
       if (mono_ms() >= deadline) return -1;
-      if (++spins > 100) return -1;            /* clock-less belt: ~2 s hard cap */
+      if (++spins > 100) return -1;            /* bound retries if the clock fails */
       pf.fd = fd; pf.ev = 4 /*POLLOUT*/; pf.rev = 0;
       poll(&pf, 1, 20);
       continue;
@@ -230,16 +233,15 @@ static int helper_feed(const void *data, unsigned long len, unsigned long ts){
   (void)ts;
   if (!data || !len || len > MIB3_HELP_MAXLEN) return -1;
   if (hlp_fd < 0){
-    /* With no decoder attached, every AU would otherwise attempt connect()
-     * (~100/s, measured as syscall churn).  One attempt per second is plenty:
-     * the socket appears once the decoder starts. */
+    /* Limit reconnect attempts to one per second while the sender is
+     * unavailable. */
     static long last_try = 0;
     extern long time(long *);
     long now = time(0);
     if (now != last_try){
       last_try = now;
-      if (helper_connect() != 0){ hlp_drop++; hlp_drop_log("no decoder attached (helper absent)"); return -1; }
-    } else { hlp_drop++; hlp_drop_log("no decoder attached (1/s connect gate)"); return -1; }
+      if (helper_connect() != 0){ hlp_drop++; hlp_drop_log("sender connection failed"); return -1; }
+    } else { hlp_drop++; hlp_drop_log("sender reconnect rate limited"); return -1; }
   }
   m32 = MIB3_HELP_MAGIC; for (i=0;i<4;i++) hdr[i]   = (unsigned char)((m32 >> (i*8)) & 0xff);
   m32 = (u32)len;        for (i=0;i<4;i++) hdr[4+i] = (unsigned char)((m32 >> (i*8)) & 0xff);
@@ -252,7 +254,7 @@ static int helper_feed(const void *data, unsigned long len, unsigned long ts){
         u64 now2 = mono_ms();
         long emax = (long)env_num("MIB3_SHIM_HLP_EAGAIN", 32);
         hlp_eagain++;
-        hlp_drop_log("hdr send EAGAIN (decoder not reading / sndbuf full)");
+        hlp_drop_log("header send EAGAIN (sender socket full)");
         if (hlp_eagain >= emax ||
             (hlp_last_ok_ms && now2 - hlp_last_ok_ms > (u64)hlp_stall_ms())){
           logkv("sink","helper EAGAIN bound tripped -- closing",(u64)(u32)hlp_eagain,0);
@@ -327,7 +329,8 @@ typedef long (*fn_cx_ver)(void*, const void*, const void*, int*);   /* ctx,tag_c
 typedef int  (*fn_ctr_init)(void*, const void*, const void*);     /* AES_CTR_Init(ctx,key,iv) */
 typedef int  (*fn_ctr_upd)(void*, const void*, long, void*);      /* AES_CTR_Update(ctx,src,len,dst) */
 
-/* NB: the 7 numeric args are 32-bit (undefined4 in the plugin) -- match the ABI. */
+/* The display registration ABI passes all seven numeric arguments as 32-bit
+ * values. */
 typedef int (*fn_AddScreenDisplay)(CFMutableArrayRef*, CFStringRef,
                                    int, int, int, int, int, int, int);
 typedef int  (*fn_SessionSetup)(void*, void*, void**, int);   /* real ABI: returns the setup status, 4 args */
@@ -391,8 +394,8 @@ static int resolved = 0;
 static volatile int g_cluster_advertised = 0;
 static volatile int g_info_completed = 0;   /* set when the /info seam completed a cluster advert */
 
-/* the cluster uuid we advertised (same string goes into /info and into the
- * showUI/forceKeyFrame/setNightMode command params -- CarKit matches it) */
+/* The /info descriptor and display commands must identify the same cluster
+ * UUID. */
 static char g_cluster_uuid_str[64];
 static volatile long g_night_mode = 0;     /* the advertised nightMode (for setNightMode) */
 
@@ -401,9 +404,8 @@ static volatile long g_night_applied = -2;  /* the mode last sent to the phone *
 static void *volatile g_cmd_session = 0;
 
 static volatile unsigned g_cmd_gen = 0;
-/* The view-area index we believe the PHONE has applied, and the index we last
- * REQUESTED.  g_va_current moves only on a status-0 completion (never on send),
- * so a refused switch cannot strand the display in a state we think we are in. */
+/* Track the requested and acknowledged view areas separately. Only a successful
+ * completion changes g_va_current. */
 static volatile int g_va_current = 0;
 
 #define CLUSTER_URL_DEFAULT "maps:/car/instrumentcluster/map"
@@ -450,9 +452,8 @@ static void resolve(void){
   p_free              = (void(*)(void*))          R("free");
   p_syscall           = (long(*)(long,...))       R("syscall");
   p_clock_gettime     = (long(*)(int,void*))      R("clock_gettime");
-  /* the callbacks structs are data: dlsym returns their addresses.
-   * NB: the unit's CoreFoundation Lite exports kCFL* callbacks -- the Apple
-   * kCFTypeArrayCallBacks name does NOT exist here (that was a bug). */
+  /* CFLite exports kCFL* callback tables as data. dlsym returns the table
+   * addresses. */
   p_kCFTypeArrayCallBacks     = (void*)                        R("kCFLArrayCallBacksCFLTypes");
   p_kCFLDictKeyCB             = (void*)                        R("kCFLDictionaryKeyCallBacksCFLTypes");
   p_kCFLDictValCB             = (void*)                        R("kCFLDictionaryValueCallBacksCFLTypes");
@@ -501,8 +502,9 @@ static int load_display(void){
   long n=read(fd,&next,sizeof(next));
   close(fd);
   if(n!=sizeof(next) || next.area<0 || next.area>CP_CUSTOM ||
-     next.width<1 || next.width>1280 || next.height<1 || next.height>480 ||
-     next.left<0 || next.left>1280-next.width || next.top<0 || next.top>480-next.height ||
+     next.custom.width<1 || next.custom.width>1280 || next.custom.height<1 || next.custom.height>480 ||
+     next.custom.left<0 || next.custom.left>1280-next.custom.width ||
+     next.custom.top<0 || next.custom.top>480-next.custom.height ||
      next.url[sizeof(next.url)-1] || strncmp(next.url,"maps:/car/instrumentcluster",27)) return 0;
   display=next;
   return 1;
@@ -539,8 +541,8 @@ static void dseto(CFMutableDictionaryRef d, const char *key, const void *obj){
   CFStringRef k = sstr(key);
   if (k){ p_CFDictionarySetValue(d, k, obj); if (p_CFRelease) p_CFRelease(k); }
 }
-/* get helpers that create+release the key (the old call sites leaked one
- * CFString per read).  dgetk returns a BORROWED value (the dict owns it). */
+/* Release the temporary CFString key after lookup. The dictionary retains
+ * ownership of the returned value. */
 static void *dgetk(CFDictionaryRef d, const char *key){
   if (!d || !p_CFDictionaryGetValue) return 0;
   CFStringRef k = sstr(key); void *v = 0;
@@ -570,29 +572,14 @@ static CFMutableDictionaryRef standard_setup(CFDictionaryRef request){
 
 typedef struct { int w, h; int phy_w, phy_h; } geom_t;
 static void cluster_geom(geom_t *g){ *g=(geom_t){1280,480,292,110}; }
-/* px per mm in thousandths: the density the PHONE sees.  Logged at every advert
- * so a density change is a number in the record instead of an inference. */
+/* Advertised pixel density in thousandths of a pixel per millimetre. */
 static int geom_density_milli(const geom_t *g){
   return (g && g->phy_w > 0) ? (int)((1000L * (long)g->w) / (long)g->phy_w) : 0;
 }
 
-typedef struct { int x, y, w, h; int sx, sy, sw, sh; } va_rect;
-
-/* The phone requires all six areas to retain the same full visible frame.
- * The manual presets remain addressable while independent centering is on. */
+/* All safe areas share the same full visible frame. */
 static int va_count(void){return CP_CUSTOM+1;}
-static va_rect view_area(int index){
-  const va_rect areas[] = {
-    {0,0,1280,480,112,72,1056,312},
-    {0,0,1280,480,368,56,544,344},
-    {0,0,1280,480,240,104,800,232},
-    {0,0,1280,480,496,72,288,280},
-    {0,0,1280,480,420,56,440,344},
-    {0,0,1280,480,display.left,display.top,display.width,display.height}
-  };
-  return areas[index];
-}
-static CFMutableDictionaryRef va_build_one(const va_rect *r)
+static CFMutableDictionaryRef va_build_one(struct cp_rect r)
 {
   CFMutableDictionaryRef area, safe;
   if (!p_CFDictionaryCreateMutable || !p_kCFLDictKeyCB || !p_kCFLDictValCB) return 0;
@@ -602,14 +589,14 @@ static CFMutableDictionaryRef va_build_one(const va_rect *r)
     if (p_CFRelease){ if (safe) p_CFRelease(safe); if (area) p_CFRelease(area); }
     return 0;
   }
-  dseti(area, "widthPixels",  (s64)r->w);
-  dseti(area, "heightPixels", (s64)r->h);
-  dseti(area, "originXPixels",(s64)r->x);
-  dseti(area, "originYPixels",(s64)r->y);
-  dseti(safe, "widthPixels",  (s64)r->sw);
-  dseti(safe, "heightPixels", (s64)r->sh);
-  dseti(safe, "originXPixels",(s64)r->sx);
-  dseti(safe, "originYPixels",(s64)r->sy);
+  dseti(area, "widthPixels", 1280);
+  dseti(area, "heightPixels", 480);
+  dseti(area, "originXPixels", 0);
+  dseti(area, "originYPixels", 0);
+  dseti(safe, "widthPixels", r.width);
+  dseti(safe, "heightPixels", r.height);
+  dseti(safe, "originXPixels", r.left);
+  dseti(safe, "originYPixels", r.top);
   dseto(area, "safeArea", safe);
   if (p_CFRelease) p_CFRelease(safe);
   return area;
@@ -621,8 +608,7 @@ static CFMutableArrayRef va_build(void){
   CFMutableArrayRef va=mka(0,va_count(),p_kCFTypeArrayCallBacks);
   if (!va) return 0;
   for(int i=0;i<va_count();++i){
-    va_rect r=view_area(i);
-    CFMutableDictionaryRef area=va_build_one(&r);
+    CFMutableDictionaryRef area=va_build_one(cp_safe_area(&display,i));
     if(!area){p_CFRelease(va);return 0;}
     p_CFArrayAppendValue(va,area);
     p_CFRelease(area);
@@ -646,8 +632,7 @@ static void add_cluster_fields(CFMutableArrayRef *inArray){
 
 #define MIB3_CLUSTER_TYPE  111
 
-/* process-lifetime key/value cache: created once, never released (bounded, and
- * /info is a cold path so this is not a hot-loop allocation). */
+/* Bounded, process-lifetime cache of /info keys and constant values. */
 static CFStringRef g_k_uid, g_k_uuid, g_k_name, g_k_type, g_k_props, g_k_ivs,
                    g_k_adj, g_k_corner, g_k_night, g_k_lui, g_k_luie,
                    g_k_dp, g_k_ef, g_k_displays, g_k_ox, g_k_oy, g_k_z,
@@ -675,8 +660,7 @@ static void info_keys_init(void){
   g_v_ic       = sstr("Instrument Cluster");
   g_v_alt      = sstr("altScreen");
   g_v_va       = sstr("viewAreas");
-  /* Only latch once the CF runtime actually returned the strings: a first /info
-   * that raced a not-yet-ready runtime must retry, not latch NULL forever. */
+  /* Retry initialization if /info arrives before the CF runtime is ready. */
   if (g_k_uid && g_k_uuid && g_k_name && g_k_type && g_k_props && g_k_ivs &&
       g_k_adj && g_k_corner && g_k_night && g_k_lui && g_k_luie && g_k_dp &&
       g_k_ef && g_k_displays && g_k_ox && g_k_oy && g_k_z && g_v_ic && g_v_alt &&
@@ -698,11 +682,8 @@ static s64 dict_i64(CFDictionaryRef d, CFStringRef k){
   return p_CFDictionaryGetInt64(d, k, 0);
 }
 
-/* Does the display list already carry a type-111 (cluster) entry?  Makes the
- * advertisement idempotent PER DISPLAY LIST, not per process: LG rebuilds
- * `displays` on every session, so the old once-per-process latch meant only the
- * FIRST plug after injection advertised -- every later plug still claimed
- * altScreen while showing one display, the contradiction that kills the session. */
+/* The factory receiver rebuilds displays for each session. Deduplicate type 111
+ * within the current array so reconnects still advertise the cluster. */
 static int array_has_cluster(CFMutableArrayRef *inArray){
   if (!inArray || !*inArray) return 0;
   if (!p_CFArrayGetCount || !p_CFArrayGetValueAtIndex || !p_CFGetTypeID ||
@@ -750,9 +731,8 @@ static CFMutableArrayRef mk_empty_array(void){
   return (mka && p_kCFTypeArrayCallBacks) ? mka(0,0,p_kCFTypeArrayCallBacks) : 0;
 }
 
-/* Complete ONE display dict to the modern schema.  is_cluster adds
- * name+properties (the "Instrument Cluster" marks).  Idempotent: a key already
- * present is left alone (a later /info may re-request the same cached dict). */
+/* Fill only missing display attributes. Repeated /info requests can reuse the
+ * same dictionary. */
 static int info_complete_entry(CFMutableDictionaryRef d, int is_cluster, s64 night){
   if (!d || !p_CFDictionarySetValue || !p_CFDictionaryGetValue) return 0;
   CFTypeRef uuidv = p_CFDictionaryGetValue(d, g_k_uuid);
@@ -771,8 +751,8 @@ static int info_complete_entry(CFMutableDictionaryRef d, int is_cluster, s64 nig
     }
   }
 
-  /* per-display scalars a real HU sends; incomplete dicts are accepted at ADD
-   * but rejected at SESSION start (0 s teardown). */
+  /* Session setup validates attributes that registration alone does not
+   * require. */
   if (p_CFDictionarySetInt64){
     if (!p_CFDictionaryGetValue(d, g_k_corner)){
       /* cornerMasks goes on the wire as a BOOLEAN (false), not an int. */
@@ -781,10 +761,8 @@ static int info_complete_entry(CFMutableDictionaryRef d, int is_cluster, s64 nig
       else p_CFDictionarySetInt64(d, g_k_corner, 0);
     }
     if (!p_CFDictionaryGetValue(d, g_k_lui))    p_CFDictionarySetInt64(d, g_k_lui, 0);
-    /* NIGHT: FILL, NEVER OVERWRITE.  An existing key is left exactly as the car
-     * provided it -- this used to poke the key on BOTH entries and could
-     * overwrite the unit's own value on the MAIN display.  The caller picks the
-     * fill value; the MIRROR block below tracks the live mode on the cluster. */
+    /* Preserve the factory nightMode. Only the cluster mirrors subsequent
+     * changes. */
     if (!p_CFDictionaryGetValue(d, g_k_night))
       p_CFDictionarySetInt64(d, g_k_night, night);
   }
@@ -807,10 +785,9 @@ static int info_complete_entry(CFMutableDictionaryRef d, int is_cluster, s64 nig
   return 1;
 }
 
-/* displayPanels: a panel per display with uid="{uuid}-panel", the display's
- * size, properties (showsInstruments for the cluster) and
- * initialVideoStreams=[{uuid}].  The previous code set displayPanels = the same
- * `displays` array. */
+/* Each display needs a distinct panel UID, matching geometry and an
+ * initialVideoStreams entry referencing the display UUID. Only the cluster
+ * panel sets showsInstruments. */
 static void panels_build(CFMutableDictionaryRef info){
   CFTypeRef dv;
   fn_CFArrayCreateMutable mka;
@@ -1066,8 +1043,8 @@ static int info_check(CFMutableDictionaryRef info)
 #define TIMESYNC_CB2_RVA   0x13b48   /* FUN_00113b48  (unexported) */
 #define CHACHA_DERIVE_RVA  0x163d8   /* FUN_001163d8  (unexported) */
 
-/* build {type:.., params:..}; params is consumed (retained by the cmd dict,
- * our +1 released here after SendCommand returns, per the stock pattern). */
+/* The command retains params until dispatch. Release the caller's reference
+ * after SendCommand returns. */
 
 #define CMD_ACK_SLOTS 8
 typedef struct {
@@ -1078,7 +1055,7 @@ typedef struct {
 } cmd_ack_slot;
 static cmd_ack_slot g_ack_slots[CMD_ACK_SLOTS];
 static volatile int g_ack_rr = 0;
-/* counters, so one grep shows the health of the whole command channel */
+/* Command dispatch and completion counters. */
 static volatile long g_ack_ok = 0, g_ack_refused = 0, g_ack_stale = 0;
 
 static void cmd_ack_name(int idx)
@@ -1109,13 +1086,11 @@ static void cmd_completion(int status, void *resp, void *ctx)
   logline("cluster/cmd/ack/type", s->type);
   if (s->idx >= 0){
     if (status == 0){
-      /* the phone APPLIED the view-area switch -- only now do we believe it */
       g_va_current = s->idx;
       logkv("cluster/va/applied","index",(u64)(u32)s->idx,0);
       cmd_ack_name(s->idx);
     } else {
-      /* refused: g_va_current is deliberately NOT moved.  The display is
-       * whatever it was before; this is a logged no-op. */
+      /* A rejected request leaves the acknowledged view area unchanged. */
       logkv("cluster/va/refused","index",(u64)(u32)s->idx,0);
     }
   }
@@ -1159,18 +1134,14 @@ static int ship_cmd_i(void *session, const char *type, CFMutableDictionaryRef pa
   if (!cmd) return -1;
   int rc = -1;
   {
-    /* THE "type" KEY: this used to pass sstr(type) as the dictionary KEY, so
-     * every command went out as {"<name>": "<name>", "params": {...}} -- with NO
-     * "type" key -- while iOS dispatches on {"type": "<name>", "params": {...}}.
-     * All four commands were therefore shipped in a shape the phone does not
-     * recognise. */
+    /* CarPlay dispatches on the literal "type" key; the command name is its
+     * value. */
     CFStringRef kt = sstr("type"), kp = sstr("params"), vt = sstr(type);
     if (kt && kp && vt && params){
       p_CFDictionarySetValue(cmd, kt, vt);
       p_CFDictionarySetValue(cmd, kp, params);
-      /* COMPLETION: MIB3_SHIM_CMDACK=1 (default) passes a real callback so the
-       * phone's verdict is visible in the log; =0 is the old call,
-       * SendCommand(session, cmd, 0, 0). */
+      /* The completion callback reports remote acceptance independently of
+       * local dispatch. */
       if (env_on("MIB3_SHIM_CMDACK",1)){
         cmd_ack_slot *slot = cmd_ack_take(type, va_idx);
         rc = p_SendCommand(session, cmd, (void*)cmd_completion, slot);
@@ -1237,11 +1208,8 @@ static void cluster_send_forcekeyframe(void *session, const char *why)
   logline("cluster/cmd/idr-why", why);
   if (p_CFRelease) p_CFRelease(p);
 }
-/* CLOCK, monotonic, milliseconds -- used by the recovery-point pump.
- * Prefers the libc symbol; falls back to syscall(2) so nothing here depends on a
- * libc header (this file is built -nostdlib).  If BOTH are unavailable the pump
- * cannot time anything, so say so once -- a silently disabled fix is the worst
- * outcome (that mistake has already cost a session: see MIB3_SHIM_CMDALIVE). */
+/* Use CLOCK_MONOTONIC for recovery deadlines. Fall back to the system call if
+ * libc symbol resolution fails. */
 typedef struct { long sec; long nsec; } mib3_ts;
 static long (*p_clock_gettime)(int, void*);
 static int  g_clock_warned = 0;
@@ -1297,10 +1265,8 @@ static void cluster_delta_recovery(void *session)
   cluster_send_forcekeyframe(session, "periodic-recovery-point");
 }
 
-/* Poll the stream socket for at most `wait_ms`, then let the recovery-point
- * pump run.  Without this the receiver thread blocks in read() for as long as
- * the phone is quiet and NOTHING can be requested exactly when a fresh
- * recovery point is most needed.  Returns 1 when the socket is readable. */
+/* Bound the socket wait so the session thread can process control requests and
+ * recovery deadlines even while the map is static. */
 static int cluster_wait_frame(int fd, void *session, int wait_ms)
 {
   struct pollfd { int fd; short events; short revents; } pfd[2] = {
@@ -1430,7 +1396,7 @@ static volatile int g_zoom_started;
 static int zoom_push(int dir)
 {
   int w = g_zoom_qw, n = (w + 1) % ZOOM_Q;
-  if (n == g_zoom_qr){ g_zoom_qdrop++; return 0; }     /* full: drop the OLDEST */
+  if (n == g_zoom_qr){ g_zoom_qdrop++; return 0; }     /* full: reject the incoming step */
   g_zoom_q[w] = dir; g_zoom_qw = n;
   return 1;
 }
@@ -1457,9 +1423,8 @@ static void cluster_send_zoom(void *session, int dir_in)
   if (p_CFRelease) p_CFRelease(p);
 }
 
-/* The listener thread: accept wheel steps from mib3wheel, queue them.
- * Never sends anything itself (see the mailbox note above).  It runs for the
- * life of the process; a reboot is the undo. */
+/* The process-wide listener queues input across reconnects. Only the cluster
+ * thread may issue commands on its current session. */
 
 #define VA_Q 8
 static volatile int g_va_q[VA_Q];
@@ -1480,9 +1445,8 @@ static int va_pop(void)
   { int v = g_va_q[r]; g_va_qr = (r + 1) % VA_Q; return v; }
 }
 
-/* ---- appearance queue (item 3) -------------------------------------------
- * packed int: (target<<24) | (mode<<12) | setting.  Same lifetime argument as
- * the zoom/va queues -- the listener never sends, the cluster thread does. */
+/* Appearance queue: (target << 24) | (mode << 12) | setting. The session thread
+ * consumes requests from the input listener. */
 #define AP_Q 4
 static volatile int g_ap_q[AP_Q];
 static volatile int g_ap_qw, g_ap_qr, g_ap_qdrop;
@@ -1567,7 +1531,7 @@ static void ctl_handle_line(const char *s, int n)
   if (dir) ctl_push_zoom(dir);
   else if (sign) ctl_push_zoom(sign);
   else if (hasn) ctl_push_zoom(1);
-  /* a bare "-" with nothing after it: ignored, as before */
+  /* Ignore a sign with no following step. */
 }
 
 static void *zoom_listen_thread(void *arg)
@@ -1645,11 +1609,8 @@ static void *zoom_listen_thread(void *arg)
           if (cl[j].ln < (int)sizeof(cl[j].lb) - 1) cl[j].lb[cl[j].ln++] = c;
           else { ctl_handle_line(cl[j].lb, cl[j].ln); cl[j].ln = 0; }  /* full: flush, keep going */
         }
-        /* NO end-of-read flush.  It is what made a token split across two reads
-         * ("next" then "\n", which mib3ctl sends as TWO write()s) dispatch TWICE:
-         * once as a partial at end-of-read, once when the terminator arrived.
-         * Newline-only (plus flush-on-disconnect and flush-on-full) is the
-         * correct, single-dispatch contract. */
+        /* A stream read may end mid-command. Keep the partial line until a
+         * newline, disconnect or full buffer; never dispatch it twice. */
       }
     }
   }
@@ -1688,11 +1649,8 @@ static int cluster_zoom_pump(void *session, int max)
   return sent;
 }
 
-/* Drain up to `max` queued view-area requests and ship updateViewArea on
- * `session` (0 -> g_cmd_session).  Production calls this from the cluster thread
- * next to the zoom pump, so that the command is issued on the thread that owns a
- * valid session (same lifetime argument as the ZOOM block).  Returns the number
- * of commands actually shipped. */
+/* Limit view-area commands per iteration so the session thread can continue
+ * processing video. */
 static int cluster_viewarea_pump(void *session, int max)
 {
   int k, sent = 0;
@@ -1727,11 +1685,8 @@ static int cluster_appear_pump(void *session, int max)
   return sent;
 }
 
-/* ---- AVCC <-> Annex-B ------------------------------------------------------
- * opcode-1 bodies are unencrypted avcC record configs; opcode-0 bodies are
- * AVCC access units (u32-be length-prefixed NALs at lengthSize ls).  The
- * decoder side (Cinemo/OMX) wants Annex-B start codes; this is the same
- * conversion a live-proven stock head unit performs. */
+/* Opcode 1 carries avcC configuration. Opcode 0 carries length-prefixed AVCC
+ * NAL units. Convert both to Annex B for the sender. */
 
 /* avcC -> Annex-B SPS/PPS.  Returns the lengthSize (1..4), 0 = unusable. */
 static unsigned avcc_config_to_annexb(const unsigned char *a, unsigned len,
@@ -1781,8 +1736,8 @@ static int avcc_prepare(unsigned char *p, unsigned long len, unsigned char ls, i
   return 0;
 }
 
-/* per-setup context: the servicing thread reads ONLY this, never a shared
- * global that a later setup could overwrite (that was the UAF/corruption path). */
+/* Each SETUP allocates a private context. A reconnect must not overwrite state
+ * still in use by the previous stream thread. */
 typedef struct {
   void *screen; int lsock; int lsockgen; void *session; int flags; void *stream;
   unsigned char key[32]; int keylen; int cipher; long counter;   /* B: stream crypto */
@@ -1848,9 +1803,8 @@ static void *cluster_thread(void *arg){
       logkv("cluster/thread","cipher",(u64)(u32)c->cipher,0);
       while (!stop){
         long got = 0, n;
-        /* Steering-wheel zoom steps queued by the listener thread: ship them
-         * HERE, on the thread that owns a valid session (see the ZOOM block).
-         * At most 4 per iteration so a burst cannot starve the video path. */
+        /* Limit zoom dispatch to four steps per iteration to avoid starving
+         * video. */
         { int z = cluster_zoom_pump(c->session, 4);
           if (z > 0) logkv("cluster/zoom","steps shipped",(u64)(u32)z,0); }
         /* View-area switches queued by the same inbox (view/next/prev). */
@@ -1879,8 +1833,8 @@ static void *cluster_thread(void *arg){
                         ((unsigned)(unsigned char)hdr[2] << 16) | ((unsigned)(unsigned char)hdr[3] << 24);
           unsigned op = (unsigned char)hdr[4];
           if (bs > (8u << 20)){ logkv("cluster/thread","bad bodySize",(u64)bs,0); break; }
-          /* grow the body buffer to the frame size (the OLD code read into a
-           * static 64 KiB array -> any IDR > 64 KiB overran static memory) */
+          /* Allocate for the declared body length; IDR frames can exceed 64
+           * KiB. */
           if (bs > rcap){
             if (p_malloc){
               unsigned long newsz = rcap ? rcap : 65536;
@@ -1896,8 +1850,8 @@ static void *cluster_thread(void *arg){
           while (got < (long)bs){ n = read(connfd, rbuf + got, (long)bs - got); if (n <= 0){ logkv("cluster/thread","body read ended (0=EOF,1=err)",(u64)(n==0?0:1),0); logkv("cluster/thread","  bodySize",(u64)bs,0); logkv("cluster/thread","  bytes got",(u64)got,0); stop = 1; break; } got += n; }
           if (stop) break;
           if (op == 1){
-            /* codec config: UNENCRYPTED avcC (the phone also attaches
-             * screen-state flags -- hdr[6] -- which we log) */
+            /* Opcode 1 carries avcC configuration and screen-state flags in
+             * hdr[6]. */
             configs++;
             logkv("cluster/thread","codec-config body",(u64)bs,0);
             logkv("cluster/thread","config flags",(u64)(unsigned)hdr[6],0);
@@ -2024,10 +1978,9 @@ static int own_listen(int *out_port, int *out_gen){
   struct sa6 { unsigned short family, port; unsigned int flow; struct in6 addr; unsigned int scope; };
   int fd, one = 1;
   struct sa6 sa, got; unsigned int glen = sizeof(got);
-  /* port chain: explicit knob -> 5000 (fw-allowlisted, stock-observed free) ->
-   * 6031 (MHI3-native alt; fw-DROPPED, needs cluster_port_fw.sh) -> ephemeral
-   * (fw-DROPPED, needs cluster_port_fw.sh).  Log every attempt so the log
-   * shows exactly which link of the chain won. */
+  /* Try the configured port first, then 5000, 6031 and an ephemeral port. A
+   * local bind does not guarantee that the phone can reach the listener through
+   * the ncm0 firewall. */
   unsigned long chain[4]; int nc = 0;
   { char *pe = getenv("MIB3_SHIM_PORT");
     unsigned long pv = 0;
@@ -2036,10 +1989,8 @@ static int own_listen(int *out_port, int *out_gen){
   chain[nc++] = 5000;
   chain[nc++] = 6031;
   chain[nc++] = 0;   /* ephemeral */
-  /* SUPERSEDE THE PREVIOUS LISTENER FIRST: a listener left over from an earlier
-   * type-111 SETUP holds 5000, SO_REUSEADDR does not permit a second live
-   * listener, and the bind would fall through to the firewall-dropped 6031.
-   * Closing it here also unsticks the old thread's poll. */
+  /* Close the previous listener before binding. SO_REUSEADDR cannot share a
+   * listening socket, and port 5000 is permitted by the ncm0 firewall. */
   if (g_lsock >= 0){
     int old = g_lsock; g_lsock = -1; g_lsock_gen++; close(old);
     logkv("cluster/listen","superseded old listener fd",(u64)(u32)old,0);
@@ -2064,7 +2015,7 @@ static int own_listen(int *out_port, int *out_gen){
     if (!bound){ close(fd); return -1; }
   }
   if (listen(fd, 8) != 0){ close(fd); return -1; }
-  g_lsock = fd;                 /* we own it until a newer SETUP supersedes it */
+  g_lsock = fd;                 /* owned until the next SETUP */
   g_lsock_gen++;
   if (out_gen) *out_gen = g_lsock_gen;
   *out_port = 0;
@@ -2074,7 +2025,7 @@ static int own_listen(int *out_port, int *out_gen){
     logkv("cluster/listen","bound port",(u64)(u32)(*out_port),0);
     { const char *fw = (*out_port == 5000 || *out_port == 5001) ? "FW-ALLOWED (ncm0 5000:5001)"
                       : (*out_port == 6030 || *out_port == 7000) ? "FW-ALLOWED but stock-owned"
-                      : "FW-DROPPED (needs live_kit/cluster_port_fw.sh)";
+                      : "outside the ncm0 CarPlay port allowlist";
       logline("cluster/listen/fw", fw); }
   }
   return fd;
@@ -2084,10 +2035,8 @@ static int own_listen(int *out_port, int *out_gen){
  * {type:111, dataPort} to response["streams"].  Returns 0 on success. */
 static int cluster_setup(void *session, void *streamDict, void *response){
   if (!session || !streamDict || !response){ logline("cluster","bad args"); return -1; }
-  /* SELF-CONTAINED RECEIVER -- no stock ScreenStream.  A stock alt screen binds the
-   * MAIN display and starts a second in-dio OMX decoder on this unit: black main
-   * screen + decoder crash.  So we own the listener and service the stream
-   * ourselves; nothing here touches the unit's screen/stream machinery. */
+  /* Use a dedicated type-111 listener. The factory ScreenStream path targets
+   * the primary display and would create a competing OMX decoder. */
   long connID = (long)dgeti64k((CFDictionaryRef)streamDict, "streamConnectionID", 0);
   logkv("cluster","streamConnectionID",(u64)connID,0);
 
@@ -2119,10 +2068,8 @@ static int cluster_setup(void *session, void *streamDict, void *response){
     if (desc){
       dseti(desc, "type", MIB3_CLUSTER_TYPE);
       dseti(desc, "dataPort", (s64)port);
-      /* A paired/authenticated receiver also echoes the request's
-       * streamConnectionID in the response descriptor.  Our stock 110 descriptor
-       * proves it is not REQUIRED on this unit (stock sends only {type,dataPort}
-       * and the phone connects), so this is a belt knob: MIB3_SHIM_CONNID=1. */
+      /* Optionally echo streamConnectionID in the response descriptor. The
+       * factory descriptor contains only type and dataPort. */
       if (env_on("MIB3_SHIM_CONNID",0) && connID)
         dseti(desc, "streamConnectionID", connID);
       CFMutableArrayRef streams = 0;
@@ -2158,8 +2105,7 @@ static int cluster_setup(void *session, void *streamDict, void *response){
     }
   }
 
-  /* spawn the servicing thread with its OWN heap context (no shared mutable
-   * state a later setup could clobber -> no cross-thread UAF/corruption). */
+  /* Start the stream thread with its own SETUP context. */
   if (!p_malloc || !p_pthreadCreate){
     logline("cluster","no malloc/pthread -> cannot service stream");
     goto fail_sock;
@@ -2172,10 +2118,7 @@ static int cluster_setup(void *session, void *streamDict, void *response){
   c->night = g_night_mode; c->aes_inited = 0;
   g_cmd_session = session;   /* the command target once the stream connects */
   g_cmd_gen++;               /* invalidate completions from the previous SETUP */
-  /* the wheel->CarPlay zoom path: one listener per process, started here so it
-   * outlives per-connection cluster threads.
-   * It only QUEUES steps; the cluster thread ships them (no session lifetime
-   * contract is added). */
+  /* Keep the input listener independent of the per-session stream threads. */
   (void)zoom_listen_start();
   {
     char *cfg = (char*)(*(void**)((char*)session + 0x10));
@@ -2220,7 +2163,7 @@ int AirPlayInfoArrayAddScreenDisplay(CFMutableArrayRef *inArray,
 
   if (!real_AddScreenDisplay) { logline("AddScreenDisplay","no real fn!"); return -1; }
 
-  /* 1) the original main-screen call, exactly as LG would */
+  /* Register the primary display through the factory handler first. */
   int rc = real_AddScreenDisplay(inArray, uuid, features, primaryInputDevice,
                                  maxFPS, widthPixels, heightPixels, widthPhysical, heightPhysical);
 
@@ -2232,8 +2175,7 @@ int AirPlayInfoArrayAddScreenDisplay(CFMutableArrayRef *inArray,
     } else {
     char *cu_env = getenv("MIB3_SHIM_CUUID");
     const char *cu_s = (cu_env && cu_env[0]) ? cu_env : "4d494233-0000-4000-8000-000000000001";
-    /* remember the EXACT cluster uuid string: the /info advert and the
-     * showUI/forceKeyFrame/setNightMode command params must name the SAME display */
+    /* Reuse the advertised UUID for all cluster display commands. */
     { unsigned long n = 0; while (cu_s[n] && n < sizeof(g_cluster_uuid_str)-1){ g_cluster_uuid_str[n] = cu_s[n]; n++; }
       g_cluster_uuid_str[n] = 0; }
     CFStringRef cu = p_CFStringCreateWithCString ? p_CFStringCreateWithCString(0,cu_s,K128) : 0;
@@ -2250,21 +2192,17 @@ int AirPlayInfoArrayAddScreenDisplay(CFMutableArrayRef *inArray,
     logkv("AddScreenDisplay","cluster widthPixels",(u64)(u32)cw,0);
     logkv("AddScreenDisplay","cluster heightPixels",(u64)(u32)chp,0);
     logkv("AddScreenDisplay","cluster maxFPS",(u64)(u32)cfps,0);
-    /* the advertised PHYSICAL size and the DENSITY it implies.  The density is
-     * the number that changes when only the pixels are scaled -- it was never
-     * logged before, so "the phone sees 222 dpi at 2x" was invisible. */
+    /* Report pixel dimensions and physical size separately to expose the
+     * negotiated density. */
     logkv("AddScreenDisplay","cluster widthPhysical",(u64)(u32)cwph,0);
     logkv("AddScreenDisplay","cluster heightPhysical",(u64)(u32)chph,0);
     logkv("AddScreenDisplay","cluster px per mm (milli)",(u64)(u32)geom_density_milli(&gm),0);
     logkv("AddScreenDisplay","cluster scale pct",(u64)(u32)env_num("MIB3_SHIM_SCALE",100),0);
     logkv("AddScreenDisplay","cluster scale physical",(u64)(u32)env_on("MIB3_SHIM_SCALE_PHY",0),0);
-    /* cluster features/inputDevice: one working receiver config uses 0/0;
-     * another uses features=0x0A, primaryInputDevice=3. Env-tunable. */
     int cfeat  = (int)env_num("MIB3_SHIM_CFEAT", 0x0A);  /* HIGH_FIDELITY_TOUCH|KNOBS = 0x0A */
     int cindev = (int)env_num("MIB3_SHIM_CINDEV", 0);
-    /* cwph/chph came from cluster_geom() above (geometry + mm + density live in
-     * ONE place now -- reading MIB3_SHIM_CWPHY again here is what let the two
-     * diverge during the 2x experiment). */
+    /* Use the same physical dimensions for registration and density
+     * calculation. */
     int rc2 = real_AddScreenDisplay(inArray, cu, cfeat, cindev, cfps, cw, chp, cwph, chph);
     logkv("AddScreenDisplay","cluster rc",(u64)(u32)rc2,0);
     if (rc2 == 0){ add_cluster_fields(inArray); g_cluster_advertised = 1; }
@@ -2334,8 +2272,7 @@ int AirPlayReceiverSessionSetup(void *session, void *request, void **responseOut
     void *kfeat = dgetk((CFDictionaryRef)request, "features");
     int is_control_setup = (kfeat != 0);
     if (is_control_setup){
-      /* log the phone's proposal: the exact set this phone would negotiate --
-       * the diagnostic the old builds never had */
+      /* Log the proposed features before applying the receiver capabilities. */
       if (p_CFArrayGetCount && p_CFArrayGetValueAtIndex && p_CFGetTypeID &&
           p_CFArrayGetTypeID && p_CFStringGetTypeID && p_CFStringGetCString &&
           kfeat && p_CFGetTypeID(kfeat) == p_CFArrayGetTypeID()){
@@ -2407,8 +2344,7 @@ __attribute__((visibility("default")))
 void *AirPlayCopyServerInfo(void *a0, void *a1, void *a2)
 {
   resolve();
-  /* count every /info the phone asks for: the documented flow has a SECOND /info
-   * (the follow-up GetInfo carrying altScreenURLs) before the 111 stream. */
+  /* The phone may request /info again with altScreenURLs before type-111 SETUP. */
   { static int info_calls = 0; info_calls++; logkv("CopyServerInfo","CALL #",(u64)info_calls,0); }
   void *info = 0;
   if (real_CopyServerInfo)
@@ -2420,9 +2356,8 @@ void *AirPlayCopyServerInfo(void *a0, void *a1, void *a2)
     if (done && env_on("MIB3_SHIM_ENABLEDFEAT",1) && p_kCFLBooleanFalse)
       dseto((CFMutableDictionaryRef)info,"keepAliveLowPower",*(void**)p_kCFLBooleanFalse);
     g_info_completed = done;
-    /* judge the advert we are about to serialise: one malformed display entry
-     * costs the whole session, and the 2x experiment proved the log alone does
-     * not show it (see THE ADVERT SELF-CHECK). */
+    /* Validate the complete display list before serialization. One malformed
+     * entry can invalidate the entire session. */
     if (done && env_on("MIB3_SHIM_INFOCHECK",1)) info_check((CFMutableDictionaryRef)info);
   }
   return info;

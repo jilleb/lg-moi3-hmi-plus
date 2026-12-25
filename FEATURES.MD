@@ -369,8 +369,8 @@ Position and margin changes apply live. For settings marked **restart AA**, disc
 
 On builds with the CarPlay worker for MU1940 or MU1988, select **Apple CarPlay** as the cluster source before connecting your iPhone. If already connected, use **Apple CarPlay settings → Reconnect CarPlay**. The Home tile still offers Native Navigation and Android Auto only.
 
-- **Center map** is on by default. It requests a safe area that encourages navigation apps to center the car. Turn it off to open **Safe area settings**.
-- Choose **Fullscreen**, **Split-screen**, **Sport**, **Classic**, or **Custom**. Only Custom enables the four inset controls. Reconnect CarPlay after changing custom insets or scene preferences.
+- **Safe area preset** offers Fullscreen, Split-screen (default), Sport, Classic and Custom. Choose **Custom** to unlock **Custom insets** and adjust the top, bottom, left and right margins. Reconnect CarPlay after choosing Custom, changing custom geometry or changing scene preferences.
+- **Center map** is on by default. It keeps the selected area's top and height and centers areas wider than 440 px at that width. Narrower areas, including Classic, stay unchanged. Turn it off to use the full selected width.
 - Choose map and card, map only, or card only, and where the maneuver card should appear. Speed limit, compass and arrival information default to **Phone Preference**. The navigation app decides which requests to honor.
 - Steering-wheel zoom is automatic while the cluster stream is active. **Reset CarPlay defaults** leaves Android Auto and both source selections alone.
 

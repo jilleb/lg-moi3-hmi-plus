@@ -1,21 +1,18 @@
 /*
- * Path B native cluster handover (MU1940), C11/glibc implementation.
+ * Native cluster video handover via RSI DisplayManagement.
  *
- * Ported from the working Path B control plane in
- * hmiplus-mu1940-carplay overlay/HMI+/system/cluster/src/control:
- *   deliver_ctl.sh  (handover_park / handover_back / nav_sp_state / nav_reattach,
- *                    exact element names, readback-before-fallback rules)
- *   pathb_daemon.sh (discover_cluster_endpoint / detect_cluster_iface / port_free)
- *   pathb/msport.py (multi-screen-server UDP source-port discovery)
+ * The cluster accepts video from the UDP source port used by multi-screen-server
+ * (MS-S). Match socket inodes in /proc/<pid>/fd against /proc/net/udp{,6}
+ * to identify that port independently of the multicast destination.
  *
- * Only Path B is implemented: no Path A "test" surface, no decode/presenter,
- * no AirPlay, no service restart. Mutations are confined to the native
- * renderingSurface and its stream's resync control. Only a validated, unchanged
- * native surface can be deleted as a fallback.
+ * Journal the port before clearing streamParameters on the native rendering
+ * surface. Read the route back even after a failed POST: a timeout does not
+ * establish whether the server applied the change. Only delete a surface if
+ * a second read confirms the same route still needs replacement.
  *
- * Credit: Path B design and field semantics from the hmiplus-mu1940-carplay /
- * moi3-mu1940-carplay-alt-screen projects (deliver_ctl.sh, pathb_daemon.sh,
- * msport.py).
+ * Reattach the native stream or recreate the missing surface. RSI reports
+ * configuration, not encoder activity. Require a fresh share_surface_id event
+ * from MS-S and a final route check before reporting successful restoration.
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -23,22 +20,17 @@
 #endif
 
 #include "handover.h"
+#include "rsi.h"
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
-#include <netdb.h>
-#include <netinet/in.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/socket.h>
-#include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -63,14 +55,6 @@
 /* ------------------------------------------------------------------------- */
 /* small utilities                                                           */
 /* ------------------------------------------------------------------------- */
-
-static long long mono_ms(void)
-{
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-        return 0;
-    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
-}
 
 static const char *env_nonempty(const char *key)
 {
@@ -105,21 +89,6 @@ static int join_path(char *out, size_t cap, const char *root, const char *suffix
     return 0;
 }
 
-static int valid_path_chars(const char *s, size_t maxlen)
-{
-    size_t n = 0;
-    if (!s || !s[0])
-        return 0;
-    for (; s[n]; n++) {
-        unsigned char c = (unsigned char)s[n];
-        if (!(isalnum(c) || c == '/' || c == '.' || c == '_' || c == '-'))
-            return 0;
-        if (n >= maxlen)
-            return 0;
-    }
-    return 1;
-}
-
 static int valid_uri(const char *u, const char *collection)
 {
     char prefix[128];
@@ -151,543 +120,78 @@ static int copy_str(char *dst, size_t cap, const char *src)
     return 0;
 }
 
-/* ------------------------------------------------------------------------- */
-/* minimal JSON DOM parser (no external dependency)                          */
-/* ------------------------------------------------------------------------- */
-
-enum jtype {
-    J_NULL,
-    J_BOOL,
-    J_INT,
-    J_NUM,
-    J_STR,
-    J_ARR,
-    J_OBJ
-};
-
-struct jval {
-    enum jtype type;
-    long long ival;
-    int bval;
-    char *s;
-    struct jval **items;
-    char **keys;
-    size_t n;
-    size_t cap;
-};
-
-struct jparser {
-    const char *p;
-    const char *end;
-    int depth;
-};
-
-static void jval_free(struct jval *v)
+static int identifier_is(json_object *v, int want)
 {
-    if (!v)
-        return;
-    if (v->type == J_STR) {
-        free(v->s);
-    } else if (v->type == J_ARR || v->type == J_OBJ) {
-        for (size_t i = 0; i < v->n; i++) {
-            if (v->keys)
-                free(v->keys[i]);
-            jval_free(v->items[i]);
-        }
-        free(v->keys);
-        free(v->items);
-    }
-    free(v);
+    if (json_object_is_type(v, json_type_int))
+        return json_object_get_int64(v) == want;
+    const char *s = rsi_string(v);
+    if (!s || !*s) return 0;
+    char *end;
+    long n = strtol(s, &end, 10);
+    return !*end && n == want;
 }
 
-static struct jval *jval_new(enum jtype t)
+static int optional_identifier(json_object *obj, const char *key, int want)
 {
-    struct jval *v = calloc(1, sizeof(*v));
-    if (v)
-        v->type = t;
-    return v;
-}
-
-static int jval_append(struct jval *parent, char *key, struct jval *child)
-{
-    if (parent->n == parent->cap) {
-        size_t cap = parent->cap ? parent->cap * 2 : 8;
-        struct jval **items = realloc(parent->items, cap * sizeof(*items));
-        if (!items)
-            return -1;
-        parent->items = items;
-        if (parent->type == J_OBJ) {
-            char **keys = realloc(parent->keys, cap * sizeof(*keys));
-            if (!keys)
-                return -1;
-            parent->keys = keys;
-        }
-        parent->cap = cap;
-    }
-    parent->items[parent->n] = child;
-    if (parent->type == J_OBJ)
-        parent->keys[parent->n] = key;
-    parent->n++;
-    return 0;
-}
-
-static void jskip_ws(struct jparser *ps)
-{
-    while (ps->p < ps->end) {
-        unsigned char c = (unsigned char)*ps->p;
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
-            ps->p++;
-        else
-            break;
-    }
-}
-
-struct sbuf {
-    char *p;
-    size_t n;
-    size_t cap;
-};
-
-static int sb_putc(struct sbuf *b, char c)
-{
-    if (b->n + 2 > b->cap) {
-        size_t cap = b->cap ? b->cap * 2 : 32;
-        char *p = realloc(b->p, cap);
-        if (!p)
-            return -1;
-        b->p = p;
-        b->cap = cap;
-    }
-    b->p[b->n++] = c;
-    b->p[b->n] = '\0';
-    return 0;
-}
-
-static int sb_put(struct sbuf *b, const char *s, size_t n)
-{
-    for (size_t i = 0; i < n; i++) {
-        if (sb_putc(b, s[i]) != 0)
-            return -1;
-    }
-    return 0;
-}
-
-static int sb_utf8(struct sbuf *b, unsigned cp)
-{
-    char out[4];
-    size_t n = 0;
-    if (cp <= 0x7f) {
-        out[n++] = (char)cp;
-    } else if (cp <= 0x7ff) {
-        out[n++] = (char)(0xc0 | (cp >> 6));
-        out[n++] = (char)(0x80 | (cp & 0x3f));
-    } else if (cp <= 0xffff) {
-        out[n++] = (char)(0xe0 | (cp >> 12));
-        out[n++] = (char)(0x80 | ((cp >> 6) & 0x3f));
-        out[n++] = (char)(0x80 | (cp & 0x3f));
-    } else {
-        out[n++] = (char)(0xf0 | (cp >> 18));
-        out[n++] = (char)(0x80 | ((cp >> 12) & 0x3f));
-        out[n++] = (char)(0x80 | ((cp >> 6) & 0x3f));
-        out[n++] = (char)(0x80 | (cp & 0x3f));
-    }
-    return sb_put(b, out, n);
-}
-
-static int hex4(const char *p, const char *end, unsigned *out)
-{
-    if (end - p < 4)
-        return -1;
-    unsigned v = 0;
-    for (int i = 0; i < 4; i++) {
-        unsigned char c = (unsigned char)p[i];
-        v <<= 4;
-        if (c >= '0' && c <= '9')
-            v |= (unsigned)(c - '0');
-        else if (c >= 'a' && c <= 'f')
-            v |= (unsigned)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F')
-            v |= (unsigned)(c - 'A' + 10);
-        else
-            return -1;
-    }
-    *out = v;
-    return 0;
-}
-
-static int jparse_string_raw(struct jparser *ps, char **out)
-{
-    if (ps->p >= ps->end || *ps->p != '"')
-        return -1;
-    ps->p++;
-    struct sbuf b = {0};
-    if (sb_putc(&b, '\0') != 0)
-        return -1;
-    b.n = 0;
-    while (ps->p < ps->end) {
-        unsigned char c = (unsigned char)*ps->p++;
-        if (c == '"') {
-            if (!b.p)
-                return -1;
-            b.p[b.n] = '\0';
-            *out = b.p;
-            return 0;
-        }
-        if (c < 0x20) {
-            free(b.p);
-            return -1;
-        }
-        if (c != '\\') {
-            if (sb_putc(&b, (char)c) != 0) {
-                free(b.p);
-                return -1;
-            }
-            continue;
-        }
-        if (ps->p >= ps->end) {
-            free(b.p);
-            return -1;
-        }
-        char e = *ps->p++;
-        switch (e) {
-        case '"': case '\\': case '/':
-            if (sb_putc(&b, e) != 0) { free(b.p); return -1; }
-            break;
-        case 'b': if (sb_putc(&b, '\b') != 0) { free(b.p); return -1; } break;
-        case 'f': if (sb_putc(&b, '\f') != 0) { free(b.p); return -1; } break;
-        case 'n': if (sb_putc(&b, '\n') != 0) { free(b.p); return -1; } break;
-        case 'r': if (sb_putc(&b, '\r') != 0) { free(b.p); return -1; } break;
-        case 't': if (sb_putc(&b, '\t') != 0) { free(b.p); return -1; } break;
-        case 'u': {
-            unsigned cp = 0;
-            if (hex4(ps->p, ps->end, &cp) != 0) { free(b.p); return -1; }
-            ps->p += 4;
-            if (cp >= 0xd800 && cp <= 0xdbff && ps->end - ps->p >= 6 &&
-                ps->p[0] == '\\' && ps->p[1] == 'u') {
-                unsigned lo = 0;
-                if (hex4(ps->p + 2, ps->end, &lo) != 0 || lo < 0xdc00 || lo > 0xdfff) {
-                    free(b.p);
-                    return -1;
-                }
-                ps->p += 6;
-                cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
-            }
-            if (sb_utf8(&b, cp) != 0) { free(b.p); return -1; }
-            break;
-        }
-        default:
-            free(b.p);
-            return -1;
-        }
-    }
-    free(b.p);
-    return -1;
-}
-
-static struct jval *jparse_value(struct jparser *ps);
-
-static int jparse_number(struct jparser *ps, struct jval **out)
-{
-    const char *start = ps->p;
-    int neg = 0, is_int = 1;
-    unsigned long long mag = 0;
-    int overflow = 0;
-    if (ps->p < ps->end && *ps->p == '-') {
-        neg = 1;
-        ps->p++;
-    }
-    if (ps->p >= ps->end || !isdigit((unsigned char)*ps->p))
-        return -1;
-    while (ps->p < ps->end && isdigit((unsigned char)*ps->p)) {
-        unsigned d = (unsigned)(*ps->p - '0');
-        if (mag > (ULLONG_MAX - d) / 10ULL)
-            overflow = 1;
-        else
-            mag = mag * 10ULL + d;
-        ps->p++;
-    }
-    if (ps->p < ps->end && *ps->p == '.') {
-        is_int = 0;
-        ps->p++;
-        if (ps->p >= ps->end || !isdigit((unsigned char)*ps->p))
-            return -1;
-        while (ps->p < ps->end && isdigit((unsigned char)*ps->p))
-            ps->p++;
-    }
-    if (ps->p < ps->end && (*ps->p == 'e' || *ps->p == 'E')) {
-        is_int = 0;
-        ps->p++;
-        if (ps->p < ps->end && (*ps->p == '+' || *ps->p == '-'))
-            ps->p++;
-        if (ps->p >= ps->end || !isdigit((unsigned char)*ps->p))
-            return -1;
-        while (ps->p < ps->end && isdigit((unsigned char)*ps->p))
-            ps->p++;
-    }
-    struct jval *v = jval_new(is_int ? J_INT : J_NUM);
-    if (!v)
-        return -1;
-    if (is_int && !overflow) {
-        if (neg) {
-            if (mag > (unsigned long long)LLONG_MAX + 1ULL)
-                v->type = J_NUM;
-            else if (mag == (unsigned long long)LLONG_MAX + 1ULL)
-                v->ival = LLONG_MIN;
-            else
-                v->ival = -(long long)mag;
-        } else if (mag > (unsigned long long)LLONG_MAX) {
-            v->type = J_NUM;
-        } else {
-            v->ival = (long long)mag;
-        }
-    } else {
-        v->type = J_NUM;
-    }
-    (void)start;
-    *out = v;
-    return 0;
-}
-
-static struct jval *jparse_value(struct jparser *ps)
-{
-    jskip_ws(ps);
-    if (ps->p >= ps->end || ps->depth > 64)
-        return NULL;
-    char c = *ps->p;
-    if (c == '"') {
-        char *s = NULL;
-        if (jparse_string_raw(ps, &s) != 0)
-            return NULL;
-        struct jval *v = jval_new(J_STR);
-        if (!v) {
-            free(s);
-            return NULL;
-        }
-        v->s = s;
-        return v;
-    }
-    if (c == '{' || c == '[') {
-        int is_obj = (c == '{');
-        ps->p++;
-        ps->depth++;
-        struct jval *v = jval_new(is_obj ? J_OBJ : J_ARR);
-        if (!v) {
-            ps->depth--;
-            return NULL;
-        }
-        jskip_ws(ps);
-        char close = is_obj ? '}' : ']';
-        if (ps->p < ps->end && *ps->p == close) {
-            ps->p++;
-            ps->depth--;
-            return v;
-        }
-        for (;;) {
-            char *key = NULL;
-            if (is_obj) {
-                jskip_ws(ps);
-                if (jparse_string_raw(ps, &key) != 0) {
-                    jval_free(v);
-                    ps->depth--;
-                    return NULL;
-                }
-                jskip_ws(ps);
-                if (ps->p >= ps->end || *ps->p != ':') {
-                    free(key);
-                    jval_free(v);
-                    ps->depth--;
-                    return NULL;
-                }
-                ps->p++;
-            }
-            struct jval *child = jparse_value(ps);
-            if (!child) {
-                free(key);
-                jval_free(v);
-                ps->depth--;
-                return NULL;
-            }
-            if (jval_append(v, key, child) != 0) {
-                free(key);
-                jval_free(child);
-                jval_free(v);
-                ps->depth--;
-                return NULL;
-            }
-            jskip_ws(ps);
-            if (ps->p >= ps->end) {
-                jval_free(v);
-                ps->depth--;
-                return NULL;
-            }
-            if (*ps->p == ',') {
-                ps->p++;
-                continue;
-            }
-            if (*ps->p == close) {
-                ps->p++;
-                ps->depth--;
-                return v;
-            }
-            jval_free(v);
-            ps->depth--;
-            return NULL;
-        }
-    }
-    if (c == 't' && ps->end - ps->p >= 4 && memcmp(ps->p, "true", 4) == 0) {
-        ps->p += 4;
-        struct jval *v = jval_new(J_BOOL);
-        if (v)
-            v->bval = 1;
-        return v;
-    }
-    if (c == 'f' && ps->end - ps->p >= 5 && memcmp(ps->p, "false", 5) == 0) {
-        ps->p += 5;
-        struct jval *v = jval_new(J_BOOL);
-        return v;
-    }
-    if (c == 'n' && ps->end - ps->p >= 4 && memcmp(ps->p, "null", 4) == 0) {
-        ps->p += 4;
-        return jval_new(J_NULL);
-    }
-    if (c == '-' || isdigit((unsigned char)c)) {
-        struct jval *v = NULL;
-        if (jparse_number(ps, &v) != 0)
-            return NULL;
-        return v;
-    }
-    return NULL;
-}
-
-static struct jval *jparse(const char *text, size_t len)
-{
-    struct jparser ps = {text, text + len, 0};
-    struct jval *v = jparse_value(&ps);
-    if (!v)
-        return NULL;
-    jskip_ws(&ps);
-    if (ps.p != ps.end) {
-        jval_free(v);
-        return NULL;
-    }
-    return v;
-}
-
-static const struct jval *jget(const struct jval *o, const char *key)
-{
-    if (!o || o->type != J_OBJ)
-        return NULL;
-    for (size_t i = 0; i < o->n; i++) {
-        if (o->keys && o->keys[i] && strcmp(o->keys[i], key) == 0)
-            return o->items[i];
-    }
-    return NULL;
-}
-
-static const char *jstr(const struct jval *v)
-{
-    return (v && v->type == J_STR) ? v->s : NULL;
-}
-
-static const char *jstr_field(const struct jval *o, const char *key)
-{
-    return jstr(jget(o, key));
-}
-
-static int j_identifier_is(const struct jval *v, int want)
-{
-    if (!v)
-        return 0;
-    if (v->type == J_INT)
-        return v->ival == (long long)want;
-    if (v->type == J_STR && v->s) {
-        char *end = NULL;
-        errno = 0;
-        long n = strtol(v->s, &end, 10);
-        return errno == 0 && end && *end == '\0' && n == want;
-    }
-    return 0;
+    json_object *v;
+    return !json_object_object_get_ex(obj, key, &v) || identifier_is(v, want);
 }
 
 /* Find a named resource in a collection response.  Responses seen on the unit
  * are either a top-level array, {"status":...,"<collection>":[...]}, or
  * {"status":...,"data":[...]} (and the data wrapper may be an object). */
-static const struct jval *response_list(const struct jval *root, const char *collection)
+static json_object *response_list(json_object *root, const char *collection)
 {
-    if (!root)
-        return NULL;
-    if (root->type == J_ARR)
-        return root;
-    if (root->type != J_OBJ)
-        return NULL;
-    const struct jval *v = jget(root, collection);
-    if (v && v->type == J_ARR)
-        return v;
-    v = jget(root, "data");
-    if (v && v->type == J_ARR)
-        return v;
-    if (v && v->type == J_OBJ) {
-        const struct jval *u = jget(v, collection);
-        if (u && u->type == J_ARR)
-            return u;
-    }
-    return NULL;
+    if (json_object_is_type(root, json_type_array)) return root;
+    json_object *v = member(root, collection);
+    if (json_object_is_type(v, json_type_array)) return v;
+    v = member(root, "data");
+    if (json_object_is_type(v, json_type_array)) return v;
+    v = member(v, collection);
+    return json_object_is_type(v, json_type_array) ? v : NULL;
 }
 
-static int element_name_equals(const struct jval *el, const char *name)
+static int element_name_equals(json_object *el, const char *name)
 {
-    if (!el || el->type != J_OBJ)
-        return 0;
-    const char *n = jstr_field(el, "name");
+    const char *n = string_field(el, "name");
     return n && strcmp(n, name) == 0;
 }
 
-static int find_unique_named(const struct jval *list, const char *name,
-                             int allow_id_fallback, const struct jval **out)
+static json_object *unique_named(json_object *list, const char *name, int allow_id_fallback)
 {
-    *out = NULL;
-    if (!list || list->type != J_ARR)
-        return -1;
-    int count = 0;
-    const struct jval *found = NULL;
-    for (size_t i = 0; i < list->n; i++) {
-        const struct jval *el = list->items[i];
-        if (el && el->type == J_OBJ && element_name_equals(el, name)) {
-            count++;
+    if (!list) return NULL;
+    json_object *found = NULL, *fallback = NULL;
+    int candidates = 0;
+    size_t count = json_object_array_length(list);
+    for (size_t i = 0; i < count; ++i) {
+        json_object *el = json_object_array_get_idx(list, i);
+        const char *n = string_field(el, "name");
+        if (n && *n) {
+            if (strcmp(n, name)) continue;
+            if (found) return NULL;
             found = el;
-        }
-    }
-    if (count == 0 && allow_id_fallback) {
-        for (size_t i = 0; i < list->n; i++) {
-            const struct jval *el = list->items[i];
-            if (el && el->type == J_OBJ) {
-                const char *n = jstr_field(el, "name");
-                if (n && n[0])
-                    continue; /* a present, different name is not an exact match */
-                const char *id = jstr_field(el, "id");
-                if (id && strcmp(id, name) == 0) {
-                    count++;
-                    found = el;
-                }
+        } else if (allow_id_fallback) {
+            const char *id = string_field(el, "id");
+            if (id && !strcmp(id, name)) {
+                fallback = el;
+                ++candidates;
             }
         }
     }
-    if (count != 1)
-        return count > 1 ? -2 : 1;
-    *out = found;
-    return 0;
+    return found ? found : candidates == 1 ? fallback : NULL;
 }
 
 /* Count exact-name objects in a single-resource response wrapper. */
-static void response_count_named(const struct jval *v, const char *name,
-                                 int depth, const struct jval **first, int *count)
+static void response_count_named(json_object *v, const char *name,
+                                 int depth, json_object **first, int *count)
 {
     if (!v || depth > 6 || *count > 1)
         return;
-    if (v->type == J_ARR) {
-        for (size_t i = 0; i < v->n; i++) {
-            const struct jval *el = v->items[i];
-            if (el && el->type == J_OBJ && element_name_equals(el, name)) {
+    if (json_object_is_type(v, json_type_array)) {
+        size_t len = json_object_array_length(v);
+        for (size_t i = 0; i < len; i++) {
+            json_object *el = json_object_array_get_idx(v, i);
+            if (element_name_equals(el, name)) {
                 if (*count == 0)
                     *first = el;
                 (*count)++;
@@ -697,7 +201,7 @@ static void response_count_named(const struct jval *v, const char *name,
         }
         return;
     }
-    if (v->type != J_OBJ)
+    if (!json_object_is_type(v, json_type_object))
         return;
     if (element_name_equals(v, name)) {
         if (*count == 0)
@@ -707,23 +211,16 @@ static void response_count_named(const struct jval *v, const char *name,
     }
     static const char *const keys[] = {"data", "renderingSurfaces", "streamParameters", "displays"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-        const struct jval *child = jget(v, keys[i]);
-        if (child && (child->type == J_ARR || child->type == J_OBJ))
-            response_count_named(child, name, depth + 1, first, count);
+        response_count_named(member(v, keys[i]), name, depth + 1, first, count);
     }
 }
 
-static int response_unique_named(const struct jval *root, const char *name,
-                                 const struct jval **out)
+static json_object *response_unique_named(json_object *root, const char *name)
 {
-    *out = NULL;
-    const struct jval *first = NULL;
+    json_object *first = NULL;
     int count = 0;
     response_count_named(root, name, 0, &first, &count);
-    if (count != 1)
-        return -1;
-    *out = first;
-    return 0;
+    return count == 1 ? first : NULL;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -817,40 +314,29 @@ static int port_list_add(struct port_list *l, int port)
 
 static int read_file_alloc(const char *path, char **out, size_t *out_len, size_t max_len)
 {
-    int fd = open(path, O_RDONLY);
-    if (fd < 0)
-        return -1;
-    struct sbuf b = {0};
-    char buf[4096];
-    int rc = -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t size = 0, cap = 4096;
+    char *buf = NULL;
     for (;;) {
-        ssize_t n = read(fd, buf, sizeof(buf));
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            goto done;
+        if (cap > max_len + 1) cap = max_len + 1;
+        char *next = realloc(buf, cap);
+        if (!next) break;
+        buf = next;
+        size += fread(buf + size, 1, cap - size, f);
+        if (ferror(f) || size > max_len) break;
+        if (feof(f)) {
+            buf[size] = 0;
+            *out = buf;
+            *out_len = size;
+            fclose(f);
+            return 0;
         }
-        if (n == 0)
-            break;
-        if (b.n + (size_t)n > max_len)
-            goto done;
-        if (sb_put(&b, buf, (size_t)n) != 0)
-            goto done;
+        cap *= 2;
     }
-    if (!b.p) {
-        b.p = malloc(1);
-        if (!b.p)
-            goto done;
-        b.p[0] = '\0';
-    }
-    *out = b.p;
-    *out_len = b.n;
-    b.p = NULL;
-    rc = 0;
-done:
-    free(b.p);
-    close(fd);
-    return rc;
+    free(buf);
+    fclose(f);
+    return -1;
 }
 
 static int all_digits(const char *s)
@@ -1297,26 +783,17 @@ static int valid_endpoint_ip(const char *ip)
     return 1;
 }
 
-static int jval_port(const struct jval *v, int *port)
+static int stream_port(json_object *v)
 {
-    if (!v)
-        return 0;
-    if (v->type == J_INT) {
-        if (v->ival < 1 || v->ival > 65535)
-            return 0;
-        *port = (int)v->ival;
-        return 1;
+    long long port;
+    if (json_object_is_type(v, json_type_int)) {
+        port = json_object_get_int64(v);
+    } else {
+        const char *s = rsi_string(v);
+        if (!s || !all_digits(s)) return 0;
+        port = strtoll(s, NULL, 10);
     }
-    if (v->type == J_STR && v->s && all_digits(v->s)) {
-        char *end = NULL;
-        errno = 0;
-        long n = strtol(v->s, &end, 10);
-        if (errno == 0 && end && *end == '\0' && n >= 1 && n <= 65535) {
-            *port = (int)n;
-            return 1;
-        }
-    }
-    return 0;
+    return port > 0 && port <= 65535 ? (int)port : 0;
 }
 
 static int rsi_host_port(char *host, size_t host_cap, int *port)
@@ -1351,479 +828,30 @@ static int rsi_host_port(char *host, size_t host_cap, int *port)
     return 0;
 }
 
-/* ------------------------------------------------------------------------- */
-/* bounded localhost RSI HTTP transport (glibc sockets, no child process)    */
-/* ------------------------------------------------------------------------- */
-
-static const char *find_bytes(const char *hay, size_t hlen, const char *needle, size_t nlen)
-{
-    if (!hay || !needle || nlen == 0 || nlen > hlen)
-        return NULL;
-    for (size_t i = 0; i + nlen <= hlen; i++) {
-        if (memcmp(hay + i, needle, nlen) == 0)
-            return hay + i;
-    }
-    return NULL;
-}
-
-static int send_all_deadline(int fd, const char *buf, size_t len, long long deadline)
-{
-    size_t off = 0;
-    while (off < len) {
-        long long rem = deadline - mono_ms();
-        if (rem <= 0)
-            return -1;
-        struct pollfd pfd;
-        pfd.fd = fd;
-        pfd.events = POLLOUT;
-        pfd.revents = 0;
-        int pr = poll(&pfd, 1, (int)(rem > INT_MAX ? INT_MAX : rem));
-        if (pr < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (pr == 0)
-            return -1;
-#ifdef MSG_NOSIGNAL
-        ssize_t n = send(fd, buf + off, len - off, MSG_NOSIGNAL);
-#else
-        ssize_t n = send(fd, buf + off, len - off, 0);
-#endif
-        if (n > 0) {
-            off += (size_t)n;
-        } else if (n < 0 && errno == EINTR) {
-            continue;
-        } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            continue;
-        } else {
-            return -1;
-        }
-    }
-    return 0;
-}
-
-static int connect_deadline(const char *host, int port, long long deadline)
-{
-    char hbuf[256];
-    if (host[0] == '[') {
-        size_t n = strlen(host);
-        if (n < 3 || host[n - 1] != ']')
-            return -1;
-        if (n - 2 >= sizeof(hbuf))
-            return -1;
-        memcpy(hbuf, host + 1, n - 2);
-        hbuf[n - 2] = '\0';
-    } else {
-        if (copy_str(hbuf, sizeof(hbuf), host) != 0)
-            return -1;
-    }
-    char pstr[16];
-    if (snprintf(pstr, sizeof(pstr), "%d", port) >= (int)sizeof(pstr))
-        return -1;
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
-    struct addrinfo *res = NULL;
-    if (getaddrinfo(hbuf, pstr, &hints, &res) != 0 || !res)
-        return -1;
-    int fd = -1;
-    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
-        int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (s < 0)
-            continue;
-        int fl = fcntl(s, F_GETFL, 0);
-        if (fl < 0 || fcntl(s, F_SETFL, fl | O_NONBLOCK) < 0) {
-            close(s);
-            continue;
-        }
-#ifndef MSG_NOSIGNAL
-#ifdef SO_NOSIGPIPE
-        int one = 1;
-        (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-#endif
-        int ok = 0;
-        int r = connect(s, ai->ai_addr, ai->ai_addrlen);
-        if (r == 0) {
-            ok = 1;
-        } else if (errno == EINPROGRESS) {
-            for (;;) {
-                long long rem = deadline - mono_ms();
-                if (rem <= 0)
-                    break;
-                struct pollfd pfd;
-                pfd.fd = s;
-                pfd.events = POLLOUT | POLLERR | POLLHUP;
-                pfd.revents = 0;
-                int pr = poll(&pfd, 1, (int)(rem > INT_MAX ? INT_MAX : rem));
-                if (pr < 0) {
-                    if (errno == EINTR)
-                        continue;
-                    break;
-                }
-                if (pr == 0)
-                    break;
-                int soerr = 0;
-                socklen_t slen = sizeof(soerr);
-                if (getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &slen) == 0 && soerr == 0)
-                    ok = 1;
-                break;
-            }
-        }
-        if (ok) {
-            fd = s;
-            break;
-        }
-        close(s);
-        if (mono_ms() >= deadline)
-            break;
-    }
-    freeaddrinfo(res);
-    return fd;
-}
-
-static int decode_chunked(const char *raw, size_t rawlen, struct sbuf *out)
-{
-    out->n = 0;
-    if (out->p)
-        out->p[0] = '\0';
-    size_t pos = 0;
-    while (pos < rawlen) {
-        const char *line = raw + pos;
-        const char *crlf = find_bytes(line, rawlen - pos, "\r\n", 2);
-        if (!crlf)
-            return 0; /* need more */
-        size_t linelen = (size_t)(crlf - line);
-        size_t i = 0;
-        while (i < linelen && (line[i] == ' ' || line[i] == '\t'))
-            i++;
-        unsigned long long chunk = 0;
-        int digits = 0;
-        while (i < linelen && isxdigit((unsigned char)line[i])) {
-            char c = line[i++];
-            unsigned d;
-            if (c >= '0' && c <= '9')
-                d = (unsigned)(c - '0');
-            else if (c >= 'a' && c <= 'f')
-                d = (unsigned)(c - 'a' + 10);
-            else
-                d = (unsigned)(c - 'A' + 10);
-            if (chunk > (RESPONSE_CAP - d) / 16ULL)
-                return -1;
-            chunk = chunk * 16ULL + d;
-            digits++;
-        }
-        while (i < linelen && (line[i] == ' ' || line[i] == '\t'))
-            i++;
-        if (digits == 0 || (i < linelen && line[i] != ';'))
-            return -1;
-        pos += linelen + 2;
-        if (chunk == 0) {
-            if (rawlen - pos >= 2 && raw[pos] == '\r' && raw[pos + 1] == '\n')
-                return 1;
-            if (find_bytes(raw + pos, rawlen - pos, "\r\n\r\n", 4) != NULL)
-                return 1;
-            return 0; /* trailers incomplete */
-        }
-        if (chunk > (unsigned long long)(rawlen - pos))
-            return 0;
-        if (rawlen - pos < (size_t)chunk + 2)
-            return 0;
-        if (raw[pos + chunk] != '\r' || raw[pos + chunk + 1] != '\n')
-            return -1;
-        if (out->n + (size_t)chunk > RESPONSE_CAP)
-            return -1;
-        if (sb_put(out, raw + pos, (size_t)chunk) != 0)
-            return -1;
-        pos += (size_t)chunk + 2;
-    }
-    return 0;
-}
-
-static int parse_response_headers(const char *hdr, size_t hlen,
-                                  int *status_out, long long *clen_out, int *chunked_out)
-{
-    *status_out = -1;
-    *clen_out = -1;
-    *chunked_out = 0;
-    if (hlen < 12 || memcmp(hdr, "HTTP/", 5) != 0)
-        return -1;
-    const char *crlf = find_bytes(hdr, hlen, "\r\n", 2);
-    size_t llen = crlf ? (size_t)(crlf - hdr) : hlen;
-    const char *sp = memchr(hdr, ' ', llen);
-    if (!sp)
-        return -1;
-    while (sp < hdr + llen && *sp == ' ')
-        sp++;
-    if (sp + 3 > hdr + llen || !isdigit((unsigned char)sp[0]) ||
-        !isdigit((unsigned char)sp[1]) || !isdigit((unsigned char)sp[2]))
-        return -1;
-    if (sp + 3 < hdr + llen && sp[3] != ' ')
-        return -1;
-    int status = (sp[0] - '0') * 100 + (sp[1] - '0') * 10 + (sp[2] - '0');
-    if (status < 200 || status > 299)
-        return -1;
-
-    const char *p = crlf ? crlf + 2 : hdr + hlen;
-    while (p < hdr + hlen) {
-        const char *e = find_bytes(p, hlen - (size_t)(p - hdr), "\r\n", 2);
-        if (!e || e == p)
-            break;
-        size_t line_len = (size_t)(e - p);
-        const char *colon = memchr(p, ':', line_len);
-        if (colon) {
-            size_t name_len = (size_t)(colon - p);
-            const char *val = colon + 1;
-            while (val < e && (*val == ' ' || *val == '\t'))
-                val++;
-            if (name_len == 14 && strncasecmp(p, "Content-Length", 14) == 0) {
-                unsigned long long v = 0;
-                int digits = 0;
-                const char *q = val;
-                while (q < e) {
-                    unsigned char c = (unsigned char)*q;
-                    if (c == ' ' || c == '\t') {
-                        q++;
-                        continue;
-                    }
-                    if (!isdigit(c))
-                        return -1;
-                    if (v > (RESPONSE_CAP - (unsigned)(c - '0')) / 10ULL)
-                        return -1;
-                    v = v * 10ULL + (unsigned)(c - '0');
-                    digits++;
-                    q++;
-                }
-                if (digits == 0)
-                    return -1;
-                *clen_out = (long long)v;
-            } else if (name_len == 17 && strncasecmp(p, "Transfer-Encoding", 17) == 0) {
-                for (const char *q = val; q + 7 <= e; q++) {
-                    if (strncasecmp(q, "chunked", 7) == 0) {
-                        *chunked_out = 1;
-                        break;
-                    }
-                }
-            }
-        }
-        p = e + 2;
-    }
-    *status_out = status;
-    return 0;
-}
-
-/* One bounded localhost HTTP/1.1 request.  Returns 0 and an allocated body
- * (possibly empty) for a 2xx response; -1 for transport, status, header, body,
- * or deadline failure. */
-static int run_http(const char *method, const char *path, const char *body,
-                    char **out_body, size_t *out_len, long long deadline)
-{
-    *out_body = NULL;
-    if (out_len)
-        *out_len = 0;
-    if (!valid_path_chars(path, 1000) || path[0] != '/')
-        return -1;
-    if (deadline - mono_ms() <= 0)
-        return -1;
-    char host[256];
-    int port = 0;
-    if (rsi_host_port(host, sizeof(host), &port) != 0)
-        return -1;
-    int fd = connect_deadline(host, port, deadline);
-    if (fd < 0)
-        return -1;
-
-    char hosthdr[300];
-    if (host[0] == '[' || !strchr(host, ':')) {
-        if (copy_str(hosthdr, sizeof(hosthdr), host) != 0) {
-            close(fd);
-            return -1;
-        }
-    } else {
-        int hn = snprintf(hosthdr, sizeof(hosthdr), "[%s]", host);
-        if (hn < 0 || (size_t)hn >= sizeof(hosthdr)) {
-            close(fd);
-            return -1;
-        }
-    }
-    struct sbuf req = {0};
-    char head[PATH_CAP + 512];
-    int hn;
-    if (body) {
-        hn = snprintf(head, sizeof(head),
-                      "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n"
-                      "Accept: application/json\r\nContent-Type: application/json\r\n"
-                      "Content-Length: %zu\r\n\r\n",
-                      method, path, hosthdr, port, strlen(body));
-    } else {
-        hn = snprintf(head, sizeof(head),
-                      "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n"
-                      "Accept: application/json\r\n\r\n",
-                      method, path, hosthdr, port);
-    }
-    if (hn < 0 || (size_t)hn >= sizeof(head)) {
-        close(fd);
-        return -1;
-    }
-    int rc = -1;
-    if (sb_put(&req, head, (size_t)hn) != 0)
-        goto done_req;
-    if (body && sb_put(&req, body, strlen(body)) != 0)
-        goto done_req;
-    if (send_all_deadline(fd, req.p, req.n, deadline) != 0)
-        goto done_req;
-
-    struct sbuf raw = {0};
-    struct sbuf out = {0};
-    int header_parsed = 0;
-    size_t body_start = 0;
-    long long clen = -1;
-    int chunked = 0;
-    int status = 0;
-    int complete = 0;
-    for (;;) {
-        if (!header_parsed) {
-            const char *end = find_bytes(raw.p, raw.n, "\r\n\r\n", 4);
-            if (end) {
-                size_t hlen = (size_t)(end - raw.p) + 4;
-                if (parse_response_headers(raw.p, hlen, &status, &clen, &chunked) != 0)
-                    break;
-                header_parsed = 1;
-                body_start = hlen;
-                if (status == 204) {
-                    complete = 1;
-                    break;
-                }
-            }
-        }
-        if (header_parsed) {
-            const char *rbody = raw.p ? raw.p + body_start : "";
-            size_t rblen = raw.n > body_start ? raw.n - body_start : 0;
-            if (chunked) {
-                int dr = decode_chunked(rbody, rblen, &out);
-                if (dr == 1) {
-                    complete = 1;
-                    break;
-                }
-                if (dr < 0)
-                    break;
-            } else if (clen >= 0) {
-                if (rblen >= (size_t)clen) {
-                    if (clen > 0 && sb_put(&out, rbody, (size_t)clen) != 0)
-                        break;
-                    complete = 1;
-                    break;
-                }
-            }
-        }
-        long long rem = deadline - mono_ms();
-        if (rem <= 0)
-            break;
-        struct pollfd pfd;
-        pfd.fd = fd;
-        pfd.events = POLLIN | POLLERR | POLLHUP;
-        pfd.revents = 0;
-        int pr = poll(&pfd, 1, (int)(rem > INT_MAX ? INT_MAX : rem));
-        if (pr < 0) {
-            if (errno == EINTR)
-                continue;
-            break;
-        }
-        if (pr == 0)
-            break;
-        char buf[4096];
-        ssize_t n = recv(fd, buf, sizeof(buf), 0);
-        if (n > 0) {
-            if (raw.n + (size_t)n > RESPONSE_CAP + 65536u)
-                break;
-            if (sb_put(&raw, buf, (size_t)n) != 0)
-                break;
-            continue;
-        }
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-                continue;
-            break;
-        }
-        /* EOF */
-        if (!header_parsed)
-            break;
-        const char *rbody = raw.p ? raw.p + body_start : "";
-        size_t rblen = raw.n > body_start ? raw.n - body_start : 0;
-        if (chunked) {
-            if (decode_chunked(rbody, rblen, &out) == 1)
-                complete = 1;
-        } else if (clen >= 0) {
-            if (rblen >= (size_t)clen && (clen == 0 ||
-                sb_put(&out, rbody, (size_t)clen) == 0))
-                complete = 1;
-        } else {
-            if (rblen > 0 && sb_put(&out, rbody, rblen) != 0)
-                break;
-            complete = 1;
-        }
-        break;
-    }
-    if (complete) {
-        if (!out.p) {
-            out.p = malloc(1);
-            if (out.p) {
-                out.p[0] = '\0';
-                out.n = 0;
-            }
-        }
-        if (out.p) {
-            *out_body = out.p;
-            if (out_len)
-                *out_len = out.n;
-            out.p = NULL;
-            rc = 0;
-        }
-    }
-    free(out.p);
-    free(raw.p);
-
-done_req:
-    free(req.p);
-    close(fd);
-    return rc;
-}
-
 static long long request_deadline(long long action_deadline)
 {
     long long d = mono_ms() + MOI3_HANDOVER_RSI_TIMEOUT_MS;
     return d < action_deadline ? d : action_deadline;
 }
 
-static int rsi_get_json(const char *path, struct jval **out, long long action_deadline)
+static int request(const char *method, const char *path, const char *body,
+                   json_object **result, long long deadline)
 {
-    *out = NULL;
-    char *body = NULL;
-    size_t len = 0;
-    if (run_http("GET", path, NULL, &body, &len, request_deadline(action_deadline)) != 0)
-        return -1;
-    struct jval *root = jparse(body, len);
-    free(body);
-    if (!root)
-        return -1;
-    *out = root;
-    return 0;
+    char host[256];
+    int port;
+    if (rsi_host_port(host, sizeof(host), &port)) return -1;
+    return rsi_request(host, port, method, path, body, request_deadline(deadline),
+                       RESPONSE_CAP, result);
 }
 
-static int rsi_simple(const char *method, const char *path, const char *body,
-                      long long action_deadline)
+static int rsi_get_json(const char *path, json_object **out, long long deadline)
 {
-    char *resp = NULL;
-    size_t len = 0;
-    int r = run_http(method, path, body, &resp, &len,
-                     request_deadline(action_deadline));
-    free(resp);
-    return r;
+    return request("GET", path, NULL, out, deadline);
+}
+
+static int rsi_simple(const char *method, const char *path, const char *body, long long deadline)
+{
+    return request(method, path, body, NULL, deadline);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1833,20 +861,21 @@ static int rsi_simple(const char *method, const char *path, const char *body,
 /* A matching slot must not overrule a conflicting display, and one good
  * field must not mask another resource's id or URI. A foreign surface only
  * needs one claim on the native display to veto a mutation. */
-static int reference(const struct jval *ref, const char *name, const char *uri, int any)
+static int reference(json_object *ref, const char *name, const char *uri, int any)
 {
     if (!ref) return 0;
     const char *id = strrchr(uri, '/') + 1; /* validated collection URI */
-    if (ref->type == J_STR)
-        return !strcmp(ref->s, uri) || !strcmp(ref->s, id) || !strcmp(ref->s, name);
-    if (ref->type != J_OBJ) return 0;
+    const char *s = rsi_string(ref);
+    if (s) return !strcmp(s, uri) || !strcmp(s, id) || !strcmp(s, name);
+    if (!json_object_is_type(ref, json_type_object)) return 0;
     const char *keys[] = {"id", "name", "uri"};
     const char *values[] = {id, name, uri};
     int matched = 0;
     for (int i = 0; i < 3; ++i) {
-        const struct jval *v = jget(ref, keys[i]);
-        if (!v) continue;
-        if (v->type == J_STR && !strcmp(v->s, values[i])) {
+        json_object *v;
+        if (!json_object_object_get_ex(ref, keys[i], &v)) continue;
+        s = rsi_string(v);
+        if (s && !strcmp(s, values[i])) {
             if (any) return 1;
             matched = 1;
         } else if (!any) return 0;
@@ -1859,75 +888,80 @@ struct route {
     int linked;
 };
 
+static const char *resource_path(json_object *el, const char *collection)
+{
+    const char *uri = string_field(el, "uri");
+    if (!valid_uri(uri, collection)) return NULL;
+    json_object *value;
+    if (json_object_object_get_ex(el, "id", &value)) {
+        const char *id = rsi_string(value);
+        if (!id || strcmp(id, strrchr(uri, '/') + 1)) return NULL;
+    }
+    return uri;
+}
+
 static int resource_uri(const char *collection, const char *name, char *uri, long long deadline)
 {
     char path[96];
     snprintf(path, sizeof(path), "/displaymanagement/%s", collection);
-    struct jval *root = NULL;
+    json_object *root;
     if (rsi_get_json(path, &root, deadline)) return -1;
-    const struct jval *el = NULL;
-    int rc = -1;
-    if (!find_unique_named(response_list(root, collection), name, 0, &el)) {
-        const char *u = jstr_field(el, "uri");
-        const char *id = jstr_field(el, "id");
-        if (valid_uri(u, collection) && (!jget(el, "id") || (id && !strcmp(id, strrchr(u, '/') + 1))))
-            rc = copy_str(uri, URI_CAP, u);
-    }
-    jval_free(root);
+    json_object *el = unique_named(response_list(root, collection), name, 0);
+    const char *u = resource_path(el, collection);
+    int rc = u ? copy_str(uri, URI_CAP, u) : -1;
+    json_object_put(root);
     return rc;
 }
 
 /* Missing/empty streamParameters is a parked surface. Any other value must
  * identify the actual native stream, including on idempotent crash recovery. */
-static int native_surface(struct route *r, const struct jval *el)
+static int native_surface(struct route *r, json_object *el)
 {
-    const char *uri = jstr_field(el, "uri");
-    const char *id = jstr_field(el, "id");
-    if (!valid_uri(uri, "renderingSurfaces") || (jget(el, "id") && (!id || strcmp(id, strrchr(uri, '/') + 1))) ||
-        !reference(jget(el, "display"), NAV_DISPLAY_NAME, r->display, 0) ||
-        (jget(el, "internalIdentifier") && !j_identifier_is(jget(el, "internalIdentifier"), 33)) ||
-        (jget(el, "width") && !j_identifier_is(jget(el, "width"), 1280)) ||
-        (jget(el, "height") && !j_identifier_is(jget(el, "height"), 480))) return -1;
+    const char *uri = resource_path(el, "renderingSurfaces");
+    if (!uri || !reference(member(el, "display"), NAV_DISPLAY_NAME, r->display, 0) ||
+        !optional_identifier(el, "internalIdentifier", 33) ||
+        !optional_identifier(el, "width", 1280) || !optional_identifier(el, "height", 480)) return -1;
     if (r->surface[0] && strcmp(r->surface, uri)) return -1;
     if (copy_str(r->surface, sizeof(r->surface), uri)) return -1;
-    const struct jval *sp = jget(el, "streamParameters");
-    r->linked = sp && sp->type != J_NULL && !(sp->type == J_STR && !*sp->s) &&
-                !((sp->type == J_OBJ || sp->type == J_ARR) && !sp->n);
+    json_object *sp = member(el, "streamParameters");
+    r->linked = sp && !(json_object_is_type(sp, json_type_string) && !json_object_get_string_len(sp)) &&
+                !(json_object_is_type(sp, json_type_object) && !json_object_object_length(sp)) &&
+                !(json_object_is_type(sp, json_type_array) && !json_object_array_length(sp));
     return r->linked && !reference(sp, NAV_STREAM_NAME, r->stream, 0) ? -1 : 0;
 }
 
 static int route_read(struct route *r, long long deadline)
 {
-    struct jval *root = NULL;
+    json_object *root;
     memset(r, 0, sizeof(*r));
     if (resource_uri("displays", NAV_DISPLAY_NAME, r->display, deadline) ||
         resource_uri("streamParameters", NAV_STREAM_NAME, r->stream, deadline) ||
         rsi_get_json("/displaymanagement/renderingSurfaces", &root, deadline)) return -1;
-    const struct jval *list = response_list(root, "renderingSurfaces");
+    json_object *list = response_list(root, "renderingSurfaces");
     int rc = -1;
     if (!list) goto done;
-    for (size_t i = 0; i < list->n; ++i) {
-        const struct jval *el = list->items[i];
-        if (!el || el->type != J_OBJ) goto done;
+    size_t count = json_object_array_length(list);
+    for (size_t i = 0; i < count; ++i) {
+        json_object *el = json_object_array_get_idx(list, i);
+        if (!json_object_is_type(el, json_type_object)) goto done;
         if (element_name_equals(el, NAV_SURFACE_NAME)) {
             if (r->surface[0] || native_surface(r, el)) goto done;
-        } else if (j_identifier_is(jget(el, "internalIdentifier"), 33) ||
-                   reference(jget(el, "display"), NAV_DISPLAY_NAME, r->display, 1)) goto done;
+        } else if (identifier_is(member(el, "internalIdentifier"), 33) ||
+                   reference(member(el, "display"), NAV_DISPLAY_NAME, r->display, 1)) goto done;
     }
     rc = 0;
 done:
-    jval_free(root);
+    json_object_put(root);
     return rc;
 }
 
 static int readback(struct route *r, long long deadline)
 {
-    struct jval *root = NULL;
+    json_object *root;
     if (rsi_get_json(r->surface, &root, deadline)) return -1;
-    const struct jval *el = NULL;
-    int rc = response_unique_named(root, NAV_SURFACE_NAME, &el);
-    if (!rc) rc = native_surface(r, el);
-    jval_free(root);
+    json_object *el = response_unique_named(root, NAV_SURFACE_NAME);
+    int rc = el ? native_surface(r, el) : -1;
+    json_object_put(root);
     return rc;
 }
 
@@ -1951,22 +985,15 @@ int cluster_endpoint(struct endpoint *out)
 
     char ip[96] = "";
     int port = 0;
-    struct jval *root = NULL;
+    json_object *root;
     if (rsi_get_json("/displaymanagement/streamParameters", &root, deadline) == 0) {
-        const struct jval *list = response_list(root, "streamParameters");
-        const struct jval *sp = NULL;
-        if (list && find_unique_named(list, NAV_STREAM_NAME, 1, &sp) == 0) {
-            const char *v = jstr_field(sp, "ipAddress");
-            if (!v || !v[0])
-                v = jstr_field(sp, "ip");
-            if (valid_endpoint_ip(v))
-                (void)copy_str(ip, sizeof(ip), v);
-            int p = 0;
-            if (jval_port(jget(sp, "port"), &p))
-                port = p;
-        }
+        json_object *sp = unique_named(response_list(root, "streamParameters"), NAV_STREAM_NAME, 1);
+        const char *v = string_field(sp, "ipAddress");
+        if (!v || !v[0]) v = string_field(sp, "ip");
+        if (valid_endpoint_ip(v)) (void)copy_str(ip, sizeof(ip), v);
+        port = stream_port(member(sp, "port"));
+        json_object_put(root);
     }
-    jval_free(root);
 
     char iface[64];
     if (detect_cluster_iface(iface, sizeof(iface)) != 0)
@@ -2039,94 +1066,103 @@ static int link_native(struct route *r, long long deadline)
 
 /* MS-S reports encoder creation on its HTTP log, not in RSI. Use a short
  * subscription per operation, never a persistent process or on-disk log. */
-static ssize_t log_read(int fd, char *buf, size_t size, long long deadline)
+struct share_log {
+    CURL *easy;
+    CURLM *multi;
+    size_t matched;
+    int boundary, headers, shared;
+};
+
+static size_t log_header(char *p, size_t size, size_t count, void *ctx)
 {
-    for (;;) {
-        long long left = deadline - mono_ms();
-        if (left <= 0) return 0;
-        struct pollfd pfd = {fd, POLLIN, 0};
-        int rc = poll(&pfd, 1, (int)left);
-        if (!rc) return 0;
-        if (rc > 0) {
-            ssize_t n = recv(fd, buf, size, 0);
-            if (n >= 0) return n ? n : -1;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
-        }
-        if (errno != EINTR) return -1;
-    }
+    struct share_log *log = ctx;
+    size_t n = size * count;
+    if (n == 2 && !memcmp(p, "\r\n", 2)) log->headers = 1;
+    return n;
 }
 
-static int log_mark(int fd, long long deadline)
+static size_t log_data(char *p, size_t size, size_t count, void *ctx)
 {
-    char buf[4096];
+    /* Match across chunks, excluding unshare, startShare and slot 330. */
+    static const char key[] = "share_surface_id = " NAV_SURFACE_SLOT;
+    struct share_log *log = ctx;
+    size_t n = size * count;
+    for (size_t i = 0; i < n && !log->shared; ++i) {
+        unsigned char c = p[i];
+        int end = !isalnum(c) && c != '_';
+        if (!key[log->matched] && end) log->shared = 1;
+        if ((log->matched || log->boundary) && key[log->matched] && c == key[log->matched])
+            ++log->matched;
+        else log->matched = 0;
+        log->boundary = end;
+    }
+    return n;
+}
+
+static void log_close(struct share_log *log)
+{
+    if (log->multi && log->easy) curl_multi_remove_handle(log->multi, log->easy);
+    if (log->multi) curl_multi_cleanup(log->multi);
+    if (log->easy) curl_easy_cleanup(log->easy);
+}
+
+/* Drive the subscription only at observation points, never in a background
+ * thread. Draining before a mutation also discards partial replayed events. */
+static int log_pump(struct share_log *log, long long deadline, int drain)
+{
     while (mono_ms() < deadline) {
-        ssize_t n = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
-        if (!n || (n < 0 && errno != EINTR)) break;
+        int running, ready;
+        if (curl_multi_perform(log->multi, &running) != CURLM_OK || !running) return -1;
+        if (log->headers) {
+            if (!drain && log->shared) return 1;
+            if (drain) {
+                if (curl_multi_wait(log->multi, NULL, 0, 0, &ready) != CURLM_OK) return -1;
+                if (!ready) {
+                    log->matched = log->shared = 0;
+                    log->boundary = 1;
+                    return 0;
+                }
+                continue;
+            }
+        }
+        long left = deadline - mono_ms();
+        if (left <= 0) break;
+        if (curl_multi_wait(log->multi, NULL, 0, (int)left, &ready) != CURLM_OK) return -1;
     }
-    return -1;
+    return drain ? -1 : 0;
 }
 
-static int log_open(long long deadline)
+static int log_open(struct share_log *log, long long deadline)
 {
-    char host[256], header[4096];
+    char host[256];
     int port;
     if (rsi_host_port(host, sizeof(host), &port)) return -1;
     const char *p = env_nonempty("MOI3_HANDOVER_LOG_PORT");
     long logport = p ? strtol(p, NULL, 10) : 54321;
     if ((p && !all_digits(p)) || logport < 1 || logport > 65535) return -1;
-    int fd = connect_deadline(host, (int)logport, deadline);
-    if (fd < 0) return -1;
-    /* HTTP/1.0 requests a plain, unchunked event stream. Discard headers
-     * and anything already buffered (including replayed share events). */
-    static const char req[] = "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n";
-    if (!send_all_deadline(fd, req, sizeof(req) - 1, deadline)) {
-        size_t used = 0;
-        while (used < sizeof(header) - 1) {
-            ssize_t n = log_read(fd, header + used, sizeof(header) - used - 1, deadline);
-            if (n <= 0) break;
-            used += (size_t)n;
-            header[used] = 0;
-            if (!strstr(header, "\r\n\r\n")) continue;
-            int status;
-            if (sscanf(header, "HTTP/%*d.%*d %d", &status) == 1 && status == 200 &&
-                !log_mark(fd, deadline)) return fd;
-            break;
-        }
-    }
-    close(fd);
-    return -1;
-}
-
-static int wait_share(int fd, long long deadline)
-{
-    /* Match across recv boundaries. startShare, unshare and slot 330 are
-     * not proof of an encoder for slot 33. */
-    static const char key[] = "share_surface_id = " NAV_SURFACE_SLOT;
-    char buf[4096];
-    size_t matched = 0;
-    int boundary = 1;
-    for (;;) {
-        ssize_t n = log_read(fd, buf, sizeof(buf), deadline);
-        if (n <= 0) return (int)n;
-        for (ssize_t i = 0; i < n; ++i) {
-            unsigned char c = (unsigned char)buf[i];
-            int end = !isalnum(c) && c != '_';
-            if (!key[matched] && end) return 1;
-            if ((matched || boundary) && key[matched] && c == key[matched]) ++matched;
-            else matched = 0;
-            boundary = end;
-        }
-    }
+    log->easy = rsi_open(host, (int)logport, "/");
+    if (!log->easy) return -1;
+    log->multi = curl_multi_init();
+    long status;
+    if (!log->multi ||
+        curl_easy_setopt(log->easy, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_0) ||
+        curl_easy_setopt(log->easy, CURLOPT_HEADERFUNCTION, log_header) ||
+        curl_easy_setopt(log->easy, CURLOPT_HEADERDATA, log) ||
+        curl_easy_setopt(log->easy, CURLOPT_WRITEFUNCTION, log_data) ||
+        curl_easy_setopt(log->easy, CURLOPT_WRITEDATA, log) ||
+        curl_multi_add_handle(log->multi, log->easy) != CURLM_OK || log_pump(log, deadline, 1) ||
+        curl_easy_getinfo(log->easy, CURLINFO_RESPONSE_CODE, &status) || status != 200) return -1;
+    return 0;
 }
 
 int cluster_park(int port, int (*journal)(int))
 {
     long long deadline = mono_ms() + MOI3_HANDOVER_PARK_DEADLINE_MS;
     /* Don't borrow the native port if handback can't be observed. */
-    int fd = log_open(request_deadline(deadline));
-    if (fd < 0) return -1;
-    close(fd);
+    struct share_log log = {0};
+    int rc = log_open(&log, request_deadline(deadline));
+    log_close(&log);
+    if (rc) return -1;
     struct route route;
     if (route_read(&route, deadline) || journal(port)) return -1;
     return park_native(&route, deadline);
@@ -2136,7 +1172,7 @@ int cluster_park(int port, int (*journal)(int))
 #define MOI3_SHARE_WAIT_MS 3000
 #endif
 
-static int resync(const struct route *r, int fd, long long deadline)
+static int resync(const struct route *r, struct share_log *log, long long deadline)
 {
     if (!unchanged(r, deadline) || deadline - mono_ms() < 2 * MOI3_HANDOVER_RSI_TIMEOUT_MS + 1100)
         return -1;
@@ -2146,28 +1182,29 @@ static int resync(const struct route *r, int fd, long long deadline)
     time_t second = time(NULL);
     long long limit = mono_ms() + 1050;
     while (time(NULL) == second && mono_ms() < limit) poll(NULL, 0, 10);
-    int marked = !log_mark(fd, request_deadline(deadline - MOI3_HANDOVER_RSI_TIMEOUT_MS));
+    int marked = !log_pump(log, request_deadline(deadline - MOI3_HANDOVER_RSI_TIMEOUT_MS), 1);
     (void)rsi_simple("POST", r->stream, "{\"resync\":true}", deadline);
-    return marked && wait_share(fd, deadline) == 1 ? 0 : -1;
+    return marked && log_pump(log, deadline, 0) == 1 ? 0 : -1;
 }
 
 int cluster_restore(void)
 {
     long long deadline = mono_ms() + MOI3_HANDOVER_RESTORE_DEADLINE_MS;
-    int fd = log_open(request_deadline(deadline));
+    struct share_log log = {0};
+    int opened = !log_open(&log, request_deadline(deadline));
     struct route route;
     int rc = -1;
     if (route_read(&route, deadline)) goto done;
-    int observed = fd >= 0 && !log_mark(fd, request_deadline(deadline));
+    int observed = opened && !log_pump(&log, request_deadline(deadline), 1);
     int already_linked = route.linked;
     /* Repair even if the log went away mid-session, but keep the journal
      * until we can prove the encoder is actually running. */
     if (link_native(&route, deadline) || !observed) goto done;
     long long fast = mono_ms() + MOI3_SHARE_WAIT_MS;
-    int shared = already_linked ? 0 : wait_share(fd, fast < deadline ? fast : deadline);
-    if (shared < 0 || (!shared && resync(&route, fd, deadline))) goto done;
+    int shared = already_linked ? 0 : log_pump(&log, fast < deadline ? fast : deadline, 0);
+    if (shared < 0 || (!shared && resync(&route, &log, deadline))) goto done;
     if (unchanged(&route, deadline)) rc = 0;
 done:
-    if (fd >= 0) close(fd);
+    log_close(&log);
     return rc;
 }

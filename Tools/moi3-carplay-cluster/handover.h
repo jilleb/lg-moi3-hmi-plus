@@ -2,20 +2,9 @@
 #define HMI_CARPLAY_HANDOVER_H
 
 /*
- * Path B native cluster handover for MU1940.
+ * Native cluster routing and multi-screen-server (MS-S) port ownership.
+ * All calls are synchronous. The caller owns the recovery journal.
  *
- * Ported from the working Path B control plane in
- * hmiplus-mu1940-carplay overlay/HMI+/system/cluster/src/control:
- *   - deliver_ctl.sh: handover_park / handover_back / nav_reattach and the
- *     RSI element validation/readback rules (Path B only; no Path A surface).
- *   - pathb_daemon.sh: discover_cluster_endpoint / detect_cluster_iface and
- *     port_free.
- *   - kit src/control/pathb/msport.py: multi-screen-server UDP source-port
- *     discovery.
- * Origin and field semantics credited to those donors.
- *
- * All RSI traffic is bounded HTTP/1.1 to localhost:49600 through glibc sockets
- * (no extra library or subprocess dependency).
  * Deadlines below are hard upper bounds for one call (healthy local RSI takes
  * tens of milliseconds; the bounds cover a wedged/unreachable RSI):
  *   - cluster_endpoint: <= MOI3_HANDOVER_ENDPOINT_DEADLINE_MS (2.5 s)
@@ -26,7 +15,7 @@
  * MOI3_HANDOVER_RSI_TIMEOUT_MS (2.0 s) and is cut off at the action deadline.
  *
  * Return contract:
- *   cluster_endpoint: 0 on success (RSI answer, or MU1940 defaults with the
+ *   cluster_endpoint: 0 on success (RSI answer, or multicast defaults with the
  *                     detected interface when RSI has no usable answer), -1
  *                     only for a null/overflowing out endpoint.
  *   cluster_port:     discovered UDP source port, or -1 if MS-S is absent,
@@ -39,7 +28,7 @@
  *   cluster_port_free: 1 only when /proc/net/udp{,6} was readable and the
  *                     port is absent; 0 when held, invalid, or unconfirmed.
  *
- * Bench seam environment variables (production defaults in parentheses):
+ * Endpoint and filesystem overrides (production defaults in parentheses):
  *   MOI3_HANDOVER_RSI       (127.0.0.1) RSI host; MIB3_DLV_RSI also accepted
  *   MOI3_HANDOVER_RSI_PORT  (49600)     RSI port; MIB3_DLV_DMP also accepted
  *   MOI3_HANDOVER_LOG_PORT  (54321)     MS-S live HTTP log
@@ -47,8 +36,6 @@
  *   MOI3_HANDOVER_SYS       (/sys)      sysfs root for eth0.3/eth0.5 detection
  *   MOI3_HANDOVER_MSS       (/lge/app_ro/graphics/multi-display/multi-screen-server)
  *                                       fallback binary searched for %eth0.N
- * The library is stateless; concurrent calls use independent local sockets and
- * do not share mutable global state.
  */
 
 struct endpoint {

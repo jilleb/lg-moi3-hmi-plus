@@ -97,8 +97,10 @@ static int display_settings(struct cp_display *d)
                        !strcmp(view, "card") ? "/instructioncard" : NULL;
     int automatic = !strcmp(side, "-");
     if (!path || (!automatic && strcmp(side,"left") && strcmp(side,"right") && strcmp(side,"top"))) return -1;
-    *d = (struct cp_display){ center ? CP_CENTER : preset == 4 ? CP_CUSTOM : preset,
-                              left, top, 1280 - left - right, 480 - top - bottom, {0} };
+    int area = preset == 4 ? CP_CUSTOM : preset;
+    if (center && area < CP_CLASSIC) area += CP_CENTER_FULL;
+    struct cp_rect custom = {left, top, 1280 - left - right, 480 - top - bottom};
+    *d = (struct cp_display){area, center ? cp_centered(custom) : custom, {0}};
     n = snprintf(d->url, sizeof(d->url), "maps:/car/instrumentcluster%s?showETA=%s%s%s%s&showSpeedLimit=%s&showCompass=%s",
                  path, preference(eta), automatic ? "" : "&maneuverLayout=", automatic ? "" : side,
                  automatic ? "" : "Aligned", preference(speed), preference(compass));
