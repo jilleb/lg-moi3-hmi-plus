@@ -4,9 +4,12 @@ import com.lge.mib3oi.dsi.base.ServiceManager;
 import de.vw.mib.configuration.ConfigurationManager;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.osgi.framework.ServiceReference;
 
 /** Active factory skin and its build-verified bindings for the shared tile recipes. */
@@ -38,34 +41,32 @@ public final class HostedTileSkin {
         return loadedSkin==active(configuration)&&supportsTiles(loadedSkin);
     }
 
-    // MU1940 uses different factory image and animation pools than H42.325.153.
-    private static void applyGaugeBindings(Properties profile, int skin) {
-        java.net.URL main = HostedTileSkin.class.getResource("/de/vw/mib/MIBMain.class");
-        if (main == null || !main.getPath().endsWith("/MIBHMI-STD-H42.325.78-bin.jar!/de/vw/mib/MIBMain.class")) return;
+    private static final String FIRMWARE = firmwareVersion();
 
-        String image;
-        switch (skin) {
-            case 1: image = "2675"; break;
-            case 2: image = "2676"; break;
-            case 3: image = "2702"; break;
-            case 4: image = "2680"; break;
-            default: return;
-        }
-        profile.setProperty("image.2677", image);
-        profile.setProperty("imageArray.1521", skin == 3 ? "1526" : "1522");
-        profile.setProperty("animation.1453", "1447");
+    private static String firmwareVersion() {
+        URL main = HostedTileSkin.class.getResource("/de/vw/mib/MIBMain.class");
+        if (main == null) return null;
+        Matcher jar = Pattern.compile("/MIBHMI-STD-(H\\d+\\.\\d+\\.\\d+)-bin\\.jar!/")
+                .matcher(main.getPath());
+        return jar.find() ? jar.group(1) : null;
     }
 
     static synchronized Properties bindings(int skin) {
         if (skin <= 0) return null;
         if (profiles.containsKey(skin)) return profiles.get(skin);
         Properties profile = null;
-        try (InputStream source = HostedTileSkin.class.getResourceAsStream("factory/skin-" + skin + ".properties")) {
+        String file = "skin-" + skin + ".properties";
+        try (InputStream source = HostedTileSkin.class.getResourceAsStream("factory/" + file)) {
             if (source != null) {
                 Properties loaded = new Properties();
                 loaded.load(source);
+                if (FIRMWARE != null) {
+                    try (InputStream overrides = HostedTileSkin.class.getResourceAsStream(
+                            "factory/" + FIRMWARE + "/" + file)) {
+                        if (overrides != null) loaded.load(overrides);
+                    }
+                }
                 Integer.parseInt(loaded.getProperty("background.shift"));
-                applyGaugeBindings(loaded, skin);
                 profile = loaded;
             }
         } catch (IOException | IllegalArgumentException error) {
