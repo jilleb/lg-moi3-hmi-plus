@@ -318,9 +318,9 @@ A companion native screen showing compass, altitude and steering angle, also acc
 
 ## Android Auto and navigation
 
-Open **System settings → HMI+ → Navigation & maps** while parked. Choose **Native Navigation** or **Android Auto** independently for each screen.
+Open **System settings → HMI+ → Navigation & maps** while parked. Choose the source independently for each screen.
 
-- **Cluster map source** controls the map in the digital cockpit. Choose **Android Auto** here to enable the cluster adjustments below.
+- **Cluster map source** controls the map in the digital cockpit. Choose **Native Navigation**, **Android Auto** (default), or **Apple CarPlay** on supported builds. Open **Android Auto settings** for the adjustments below.
 - **Navigation tile source** controls the Home screen tile. It crops the map proportionally to fill the tile. You can keep the factory map in the cluster and show Android Auto on Home, or vice versa.
 
 ![Navigation & maps with Cluster map source and Navigation tile source](images/cluster-settings.png)
@@ -367,7 +367,14 @@ Position and margin changes apply live. For settings marked **restart AA**, disc
 
 ### CarPlay cluster map
 
-**Experimental · firmware 1989 only.** This option displays the iPhone map in the digital cockpit. Start while parked with the iPhone disconnected.
+On builds with the CarPlay worker for MU1940 or MU1988, select **Apple CarPlay** as the cluster source before connecting your iPhone. If already connected, use **Apple CarPlay settings → Reconnect CarPlay**. The Home tile still offers Native Navigation and Android Auto only.
+
+- **Center map** is on by default. It requests a safe area that encourages navigation apps to center the car. Turn it off to open **Safe area settings**.
+- Choose **Fullscreen**, **Split-screen**, **Sport**, **Classic**, or **Custom**. Only Custom enables the four inset controls. Reconnect CarPlay after changing custom insets or scene preferences.
+- Choose map and card, map only, or card only, and where the maneuver card should appear. Speed limit, compass and arrival information default to **Phone Preference**. The navigation app decides which requests to honor.
+- Steering-wheel zoom is automatic while the cluster stream is active. **Reset CarPlay defaults** leaves Android Auto and both source selections alone.
+
+**Existing experimental trial · firmware 1989 only.** On installations without the new worker, start while parked with the iPhone disconnected.
 
 1. Open **System settings → HMI+ → Navigation & maps → CarPlay map (experimental)**.
 2. Select **Start parked, phone disconnected**. Wait for **Connect iPhone**, then connect the phone.
