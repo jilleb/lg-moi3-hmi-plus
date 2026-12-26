@@ -38,7 +38,7 @@ Support is limited to the SEAT/CUPRA configuration above. **Do not install this 
 - Add **Launch timer**, **Signal Scope**, **Picture Frame** or **HMI Monitor** to Home.
 - Compare cluster speed with real vehicle speed, see instant consumption and check engine warm-up at a glance.
 - Choose kW or hp for power readings and select the speed source for Shift light and Launch timer.
-- Try **CarPlay cluster maps** on firmware 1989.
+- Show an [Apple CarPlay map in the digital cockpit](FEATURES.MD#carplay-cluster-map) while using another app on the main screen.
 - HMI+ now supports [12 languages](#supported-languages), including Danish and Russian.
 
 | Ring | Signal Scope | Picture Frame |
@@ -85,10 +85,9 @@ To start over, choose **System settings → HMI+ → Display & tiles → Clear c
 
 ### Navigation and vehicle displays
 
-- Experimental **CarPlay** cluster map on firmware **1989**. [How to start and end a session](FEATURES.MD#carplay-cluster-map).
-
+- [Apple CarPlay cluster maps](FEATURES.MD#carplay-cluster-map) with selectable layouts, custom insets and steering wheel zoom.
 - Android Auto map projection in the **digital cockpit** and the **Home Navigation tile**, alongside the main Android Auto screen.
-- Independent native/Android Auto source selection for the cluster and Navigation tile.
+- Choose the cluster map source independently of the Home Navigation tile. The tile offers Native Navigation and Android Auto.
 - Map positioning, margins, presentation and recovery controls.
 - Factory turn guidance, arrival time and remaining distance. Availability depends on the navigation app.
 - Native full-screen **Performance Monitor** and **Offroad Information** screens in the Car menu, with independently selectable instruments.

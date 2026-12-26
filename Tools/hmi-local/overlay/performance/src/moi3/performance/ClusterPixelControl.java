@@ -14,7 +14,7 @@ final class ClusterPixelControl {
     final TextAreaModel caption,value;final Runnable changed;
     private final boolean shift;
     boolean syncing;int pending=-1;
-    static boolean owns(int kind){return kind>=102&&kind<=107||kind==109||kind==110||ShiftRpmSettings.owns(kind);}
+    static boolean owns(int kind){return kind>=102&&kind<=107||kind==109||kind==110||ShiftRpmSettings.owns(kind)||CarplaySettings.ownsInset(kind);}
     ClusterPixelControl(ListItem row,int kind,WidgetModel option,ViewModel view,Runnable changed){
         this.row=row;this.kind=kind;this.changed=changed;shift=ShiftRpmSettings.owns(kind);
         WidgetModel old=NativeSettingsWidgets.find(row,"DropDownButton");
@@ -109,17 +109,18 @@ final class ClusterPixelControl {
         StaticImageParams p=new StaticImageParams();p.image=image;p.color=color;p.colorEnabled=true;p.x=x;p.y=y;p.width=width;p.height=height;p.layoutable=false;
         StaticImage result=new StaticImage();result.init(p,name,0);result.setUI(new de.vw.mib.widgets.ui.StaticImageUI());return result;
     }
-    private boolean enabled(){return shift||ClusterMapSettings.enabled(kind);}
-    private int count(){return shift?ShiftRpmSettings.count():ClusterMapSettings.count(kind);}
-    private int selected(){return shift?ShiftRpmSettings.selected(kind):ClusterMapSettings.selected(kind);}
+    private boolean carplay(){return CarplaySettings.ownsInset(kind);}
+    private boolean enabled(){return shift||(carplay()?CarplaySettings.enabled(kind):ClusterMapSettings.enabled(kind));}
+    private int count(){return shift?ShiftRpmSettings.count():carplay()?CarplaySettings.count(kind):ClusterMapSettings.count(kind);}
+    private int selected(){return shift?ShiftRpmSettings.selected(kind):carplay()?CarplaySettings.selected(kind):ClusterMapSettings.selected(kind);}
     private int adjacent(int direction){return shift?ShiftRpmSettings.adjacent(kind,direction):selected()+direction;}
-    private String label(){return shift?ShiftRpmSettings.label(kind):ClusterMapSettings.shortLabel(kind);}
-    private String option(int index){return shift?ShiftRpmSettings.option(kind,index):ClusterMapSettings.option(kind,index);}
+    private String label(){return shift?ShiftRpmSettings.label(kind):carplay()?CarplaySettings.shortLabel(kind):ClusterMapSettings.shortLabel(kind);}
+    private String option(int index){return shift?ShiftRpmSettings.option(kind,index):carplay()?CarplaySettings.option(kind,index):ClusterMapSettings.option(kind,index);}
 
     void commit(int index){
         if(syncing||!enabled())return;
         pending=-1;
-        if(shift)ShiftRpmSettings.select(kind,index);else ClusterMapSettings.select(kind,index);
+        if(shift)ShiftRpmSettings.select(kind,index);else if(carplay())CarplaySettings.select(kind,index);else ClusterMapSettings.select(kind,index);
         sync();changed.run();
     }
     void sync(){

@@ -13,7 +13,7 @@ final class ClusterSettingsNavigation {
     private static final Map<ViewModel,State> states=new WeakHashMap<ViewModel,State>();
     private static long requested;
     static final int SCREEN=0,CLUSTER=1,TILES=2,NAVIGATION=3,TOOLBOX=5,HOME=6,VEHICLE=7,CREDITS=8;
-    static final int EXPERT=9,STARTSCREEN=20,RESOURCES=21,CUSTOMIZATION=22,SOUNDS=23;
+    static final int EXPERT=9,AA_PAGE=16,CARPLAY_PAGE=17,CARPLAY_SAFE_AREA_PAGE=18,STARTSCREEN=20,RESOURCES=21,CUSTOMIZATION=22,SOUNDS=23;
     private static int requestedPage;
     private static WidgetModel navigationTemplate;
     static WidgetModel navigationTemplate(){return navigationTemplate;}

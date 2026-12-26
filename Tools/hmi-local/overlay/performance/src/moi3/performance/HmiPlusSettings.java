@@ -85,6 +85,9 @@ public final class HmiPlusSettings {
             case ClusterSettingsNavigation.CREDITS:return label(CREDITS);
             case ClusterSettingsNavigation.TILES:return label(DISPLAY);
             case ClusterSettingsNavigation.CLUSTER:return label(MAPS);
+            case ClusterSettingsNavigation.AA_PAGE:return text("maps.androidAutoSettings");
+            case ClusterSettingsNavigation.CARPLAY_PAGE:return text("maps.carplaySettings");
+            case ClusterSettingsNavigation.CARPLAY_SAFE_AREA_PAGE:return text("maps.carplaySafeArea");
             case ClusterSettingsNavigation.VEHICLE:return label(VEHICLE);
             default:return label(UPDATES);
         }

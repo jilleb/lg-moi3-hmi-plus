@@ -6,7 +6,7 @@ The confirmed configuration is a SEAT or CUPRA with an **LG MOI3** head unit, pl
 
 ## Does Apple CarPlay support maps in the digital cockpit?
 
-On firmware **1989**, open **System settings → HMI+ → Navigation & maps → CarPlay map (experimental)** while parked with the iPhone disconnected. Follow the [CarPlay instructions](FEATURES.MD#carplay-cluster-map).
+Yes, if your navigation app supplies a second map and your head unit has a compatible CarPlay receiver. Open **System settings → HMI+ → Navigation & maps** and set **Cluster map source** to **Apple CarPlay**. See [CarPlay setup and firmware compatibility](FEATURES.MD#carplay-cluster-map).
 
 ## Can you support Android mirroring on the cluster?
 
