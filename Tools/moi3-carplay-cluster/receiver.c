@@ -382,7 +382,6 @@ static fn_syscall           p_syscall;
 static long (*p_clock_gettime)(int, void*);
 static void *(*p_malloc)(unsigned long);
 static void  (*p_free)(void*);
-static char                *g_libap_base = 0;
 
 static fn_AddScreenDisplay real_AddScreenDisplay;
 static fn_SessionSetup     real_SessionSetup;
@@ -465,7 +464,6 @@ static void resolve(void){
   p_SendCommand               = (fn_SendCommand)               R("AirPlayReceiverSessionSendCommand");
 
 
-  if (real_AddScreenDisplay) g_libap_base = (char*)real_AddScreenDisplay - 0x1f670;
 
   logline("init","resolved");
   logkv("init","p_CFArrayAppendValue",(u64)p_CFArrayAppendValue,1);
@@ -1039,9 +1037,9 @@ static int info_check(CFMutableDictionaryRef info)
 }
 
 #define SCREEN_SOCK_QOS    0xc
-#define TIMESYNC_CB1_RVA   0x13b84   /* FUN_00113b84  (unexported) */
-#define TIMESYNC_CB2_RVA   0x13b48   /* FUN_00113b48  (unexported) */
-#define CHACHA_DERIVE_RVA  0x163d8   /* FUN_001163d8  (unexported) */
+/* Both functions moved together on MU1989. Use their fixed distance,
+ * not a library base inferred from a version-specific export address. */
+#define DERIVE_BEFORE_ADD_SCREEN 0x9298
 
 /* The command retains params until dispatch. Release the caller's reference
  * after SendCommand returns. */
@@ -2041,7 +2039,7 @@ static int cluster_setup(void *session, void *streamDict, void *response){
   logkv("cluster","streamConnectionID",(u64)connID,0);
 
   /* Stream key: mirror stock _ScreenSetup (libAirPlay case 0x6e) --
-   * AES when session+0x478==0, else chacha via the unit's FUN_001163d8.
+   * AES when session+0x478==0, else chacha via the unit's private helper.
    * AES: 16-byte key at [0..16) + 16-byte IV at [16..32). */
   unsigned char skey[32]; int keylen = 0, cipher = 0;
   memset(skey, 0, 32);
@@ -2050,7 +2048,8 @@ static int cluster_setup(void *session, void *streamDict, void *response){
                       keylen = 16; cipher = 1; logline("cluster","key: AES-CTR"); }
     else logline("cluster","no AES derive");
   } else {
-    fn_chachaDerive ch = g_libap_base ? (fn_chachaDerive)(g_libap_base + CHACHA_DERIVE_RVA) : 0;
+    fn_chachaDerive ch = real_AddScreenDisplay
+        ? (fn_chachaDerive)((char*)real_AddScreenDisplay - DERIVE_BEFORE_ADD_SCREEN) : 0;
     if (ch && ch((char*)session + 0x478, connID, 0, 0, skey) == 0){
       keylen = 32; cipher = 2; logline("cluster","key: chacha20-poly1305"); }
     else logline("cluster","chacha derive failed");

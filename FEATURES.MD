@@ -380,7 +380,7 @@ Open **Apple CarPlay settings** to adjust the cluster map:
 
 Use the steering wheel controls to zoom while the cluster map is active. Fixed presets can switch live. Reconnect CarPlay after selecting Custom, editing insets or changing navigation preferences. **Reset CarPlay defaults** leaves both source selections and Android Auto settings unchanged.
 
-> **CarPlay compatibility:** Cluster maps have been verified on a physical **MU1940** unit. **MU1988** is expected to work: the receiver uses the same library paths and display entry points, and the worker passed checks against the extracted firmware. **MU1989** may also work, but its receiver files and bindings still need verification. Matching paths alone are not enough for activation.
+> **CarPlay compatibility:** Cluster maps have been verified on a physical **MU1940** unit. The worker passed checks against extracted **MU1988** firmware. **MU1989** is supported for the matching stock receiver files. Its display bindings were checked against supplied binaries, not in a vehicle. Activation rejects mixed or modified sets.
 
 ## Ambient lighting
 

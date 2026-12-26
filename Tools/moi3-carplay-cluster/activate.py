@@ -22,35 +22,42 @@ OVERRIDE = '/run/systemd/system/carplay.service.d/80-hmiplus-carplay.conf'
 STOCK = (
     ('smartlink/carplay/carplay.sh',
      'aca72269589a14c38ceef28bd8d1a316964b7baf3490365ea2b85ea2528c7325',
+     'aca72269589a14c38ceef28bd8d1a316964b7baf3490365ea2b85ea2528c7325',
      'aca72269589a14c38ceef28bd8d1a316964b7baf3490365ea2b85ea2528c7325'),
     ('smartlink/carplay/carplay',
      '796a7f7e4461010c2ff347838686af11c78132d24707d92515d321e1c9e5e37c',
-     '415911e408de71d388e7fac65d7cb409cff991de574c2bbf8d9be89aaa2e4181'),
+     '415911e408de71d388e7fac65d7cb409cff991de574c2bbf8d9be89aaa2e4181',
+     'ee8113e636e4465aabb482606ae2470d6746de6e73c1ca3e65d065a8e3cdfc0d'),
     ('lib64/libAirPlay.so',
      '809588fd64dfba8007e67e0f4cc03cc4b47e8872f98579aa198faacc6bfa9b7c',
-     '5904c942de1164f82d679b2353a3cd0f2e2e12d5fd408287a25a17233ac4dadc'),
+     '5904c942de1164f82d679b2353a3cd0f2e2e12d5fd408287a25a17233ac4dadc',
+     '838030ca6de4b7a857a31aaa01cd192080e90ebf67445168b3bf750fdaa3e025'),
     ('lib64/libCarPlayAppFramework.so',
      'f657a16d0f42c0f80f3bb184a46746542181c22485f31f1de29bd8f32bb7494a',
-     '003a838881fce2c8fe29a4c0bf08f28131b61c4889fd744512c6a3db9367e87d'),
+     '003a838881fce2c8fe29a4c0bf08f28131b61c4889fd744512c6a3db9367e87d',
+     '01da7128e3fe5d8aed673edc4a4134479ef904335277db5ff8454c26ade31c72'),
 )
-# Both pinned builds use the same three named R_AARCH64_JUMP_SLOTs.
-# Name, holding object's index in STOCK, relocation, libAirPlay function.
-DISPLAY = (
-    ('AirPlayInfoArrayAddScreenDisplay', 3, 0x49cd0, 0x1f670),
-    ('AirPlayReceiverSessionSetup', 2, 0x3e440, 0x1a418),
-    ('AirPlayCopyServerInfo', 2, 0x3ec40, 0xe20c),
-)
+
+
+def display_bindings(version):
+    # Same jump slots; only two libAirPlay targets moved on MU1989.
+    shift = 0x58 if version == '1989' else 0
+    return (
+        ('AirPlayInfoArrayAddScreenDisplay', 3, 0x49cd0, 0x1f670 + shift),
+        ('AirPlayReceiverSessionSetup', 2, 0x3e440, 0x1a418 + shift),
+        ('AirPlayCopyServerInfo', 2, 0x3ec40, 0xe20c),
+    )
 
 
 def firmware(root):
     hashes = []
-    for name, _, _ in STOCK:
+    for entry in STOCK:
         h = hashlib.sha256()
-        with open(os.path.join(root, name), 'rb') as f:
+        with open(os.path.join(root, entry[0]), 'rb') as f:
             for chunk in iter(lambda: f.read(131072), b''):
                 h.update(chunk)
         hashes.append(h.hexdigest())
-    for column, version in ((1, '1940'), (2, '1988')):
+    for column, version in enumerate(('1940', '1988', '1989'), 1):
         if hashes == [entry[column] for entry in STOCK]:
             return version
     raise ValueError('unsupported CarPlay firmware')
@@ -224,10 +231,10 @@ def activate():
     pid = int(raw)
     if not os.path.samefile('/proc/%d/exe' % pid, os.path.join(APP, STOCK[1][0])):
         raise ValueError('factory CarPlay process unavailable')
-    firmware(APP)
+    bindings = display_bindings(firmware(APP))
     libs = {i: base(pid, os.path.join(APP, STOCK[i][0])) for i in (2, 3)}
     symbols = elf_dynsym(RECEIVER)
-    if not all(libs.values()) or not all(symbols.get(item[0]) for item in DISPLAY):
+    if not all(libs.values()) or not all(symbols.get(item[0]) for item in bindings):
         raise ValueError('missing display interfaces')
     # Never gate on a partially installed receiver. Leave all slots original
     # if another in-memory implementation or an unresolved PLT is present.
@@ -235,7 +242,7 @@ def activate():
     with open('/proc/%d/mem' % pid, 'r+b', 0) as mem:
         resident = base(pid, RECEIVER)
         if not resident:
-            for _, index, off, real in DISPLAY:
+            for _, index, off, real in bindings:
                 if read_at(mem, libs[index] + off, 8) != word(libs[2] + real):
                     raise ValueError('non-stock display binding')
             protect_service()
@@ -252,7 +259,7 @@ def activate():
         if resident:
             protect_service()
         slots = [(libs[i] + off, word(libs[2] + real), word(start + symbols[name]))
-                 for name, i, off, real in DISPLAY]
+                 for name, i, off, real in bindings]
         if not all(read_at(mem, addr, 8) == new for addr, _, new in slots):
             switch(mem, slots)
     return pid

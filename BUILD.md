@@ -82,7 +82,7 @@ Build `Tools/moi3-carplay-cluster` with an AArch64 Linux toolchain targeting gli
 
 The installed activation script uses the unit's `python`. Before the release builder generates manifests, run `make stage CLUSTER=/absolute/path/to/staged/system/cluster` once against a writable copy of the complete Android Auto payload. Keep the executables labeled `common::bin` and the receiver `common::lib`. Regenerate `cluster/SHA256SUMS` and the release manifest. Do not stage directly onto an installed release.
 
-The worker checks the entire MU1940 or MU1988 receiver set, not just the displayed software version. Only selecting CarPlay permits live activation. This changes `FailureAction` for `carplay.service` alone until reboot; it neither replaces the executable nor restarts a factory service. Bonjour and iAP2d retain their factory reboot policies. Check registration, SMACK, phone negotiation, navigation recovery and source switching on a parked unit before distribution.
+The worker checks the entire MU1940, MU1988 or MU1989 receiver set, not just the displayed software version. Only selecting CarPlay permits live activation. This changes `FailureAction` for `carplay.service` alone until reboot; it neither replaces the executable nor restarts a factory service. Bonjour and iAP2d retain their factory reboot policies. Check registration, SMACK, phone negotiation, navigation recovery and source switching on a parked unit before distribution.
 
 ### CarPlay worker attribution
 
