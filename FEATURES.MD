@@ -338,7 +338,7 @@ A companion native screen showing compass, altitude and steering angle, also acc
 
 Open **System settings → HMI+ → Navigation & maps** while parked. Set **Cluster map source** for the digital cockpit and **Navigation tile source** for Home. Each can use **Native Navigation**, **Android Auto** or **Apple CarPlay**. For example, keep the factory map in the cluster and display CarPlay on Home.
 
-**Hide factory navigation overlays** is on by default. It filters factory turn and street updates only while Android Auto or Apple CarPlay is showing a map in the cockpit. It does not change the phone's own cards, built-in navigation or a Home-only map. Set it before starting a route: the cockpit may retain an earlier instruction. If the switch is unavailable, factory guidance stays unchanged.
+**Hide factory navigation overlays** is on by default. It filters factory turn and street updates only while Android Auto or Apple CarPlay is showing a map in the cockpit. Turning it on during a route requests a one-time clear of earlier guidance on the next phone update, not immediately when you tap. It does not change the phone's own cards, built-in navigation or a Home-only map. If the switch is unavailable, factory guidance stays unchanged.
 
 ![Independent cluster and Home map sources](images/navigation-sources.png)
 

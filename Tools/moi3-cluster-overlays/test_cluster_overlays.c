@@ -126,8 +126,10 @@ static void connect_pair(const char *path)
     assert(unlink(path) == 0);
 }
 
+enum { CLEAR = 2 };
+
 static void check(uint32_t event, uint32_t tech, uint32_t state,
-                  size_t bytes, int suppressed)
+                  size_t bytes, int expected)
 {
     uint32_t packet[250] = {event, tech, event == 102 ? state : 1, state, 300};
     uint32_t received[250];
@@ -136,7 +138,11 @@ static void check(uint32_t event, uint32_t tech, uint32_t state,
     errno = EBUSY;
     assert(read(server, received, sizeof(received)) == (ssize_t)bytes);
     assert(errno == EBUSY);
-    if (suppressed) {
+    if (expected == CLEAR) {
+        assert(received[0] == (tech == 0 ? 102u : 100u));
+        assert(received[1] == tech);
+        for (size_t i = 8; i < bytes; ++i) assert(((unsigned char *)received)[i] == 0);
+    } else if (expected) {
         assert(received[0] == UINT32_MAX);
         assert(!memcmp(packet + 1, received + 1, bytes - 4));
     } else {
@@ -175,7 +181,7 @@ int main(int argc, char **argv)
 
     /* Android Auto: default suppression only while its cluster route is live. */
     write_aa(mono_sec(), "live", 1, 0);
-    check(100, 0, 1, 1000, 1);
+    check(100, 0, 1, 1000, CLEAR);
     check(101, 0, 1, 1000, 1);
     write_text(AA_GUARD, "state=live uptime=bad cluster_routed=1 route_contract=attached route_owned=1\n");
     check(100, 0, 1, 1000, 0);
@@ -205,12 +211,12 @@ int main(int argc, char **argv)
     write_aa_carplay_style(mono_sec());
     check(100, 0, 1, 1000, 0);
     write_aa(mono_sec(), "live", 1, 0);
-    check(100, 0, 1, 1000, 1);
+    check(100, 0, 1, 1000, CLEAR);
 
     /* CarPlay: sender.state connected, ready, bound and producing output. */
     remove_file(AA_GUARD);
     write_cp(mono_ms(), 1, 1, 42800, 120, 118);
-    check(100, 1, 1, 1000, 1);
+    check(100, 1, 1, 1000, CLEAR);
     check(101, 1, 1, 1000, 1);
     check(102, 1, 1, 1000, 0);
     write_cp(mono_ms(), 1, 1, 65536, 120, 118);
@@ -240,11 +246,11 @@ int main(int argc, char **argv)
     remove_file(CP_STATE);
     check(100, 1, 1, 1000, 0);
     write_cp(mono_ms(), 1, 1, 42800, 120, 118);
-    check(100, 1, 1, 1000, 1);
+    check(100, 1, 1, 1000, CLEAR);
 
     /* Each technology requires its own live producer. */
     write_aa(mono_sec(), "live", 1, 0);
-    check(100, 0, 1, 1000, 1);
+    check(100, 0, 1, 1000, CLEAR);
     check(100, 1, 1, 1000, 1);
     write_cp(stale_ms(), 1, 1, 42800, 120, 118);
     check(100, 0, 1, 1000, 1);
@@ -252,7 +258,7 @@ int main(int argc, char **argv)
     write_cp(mono_ms(), 1, 1, 42800, 120, 118);
     write_aa(mono_sec(), "native_cluster", 0, 1);
     check(100, 0, 1, 1000, 0);
-    check(100, 1, 1, 1000, 1);
+    check(100, 1, 1, 1000, CLEAR);
     write_aa(mono_sec(), "live", 1, 0);
 
     /* The disabled marker toggles suppression per update. */
@@ -264,9 +270,24 @@ int main(int argc, char **argv)
     check(100, 1, 1, 1000, 0);
     check(101, 1, 1, 1000, 0);
     assert(unlink(DISABLED) == 0);
+    /* One clear per phone, even when the first hidden update is a
+     * maneuver. A short CP record must not consume the pending clear. */
+    check(101, 1, 1, 9, 1);
+    check(101, 0, 1, 1000, CLEAR);
+    check(101, 1, 1, 1000, CLEAR);
     check(100, 0, 1, 1000, 1);
     check(101, 0, 1, 1000, 1);
     check(100, 1, 1, 1000, 1);
+    check(101, 1, 1, 1000, 1);
+
+    /* Genuine clears before the next update cancel our synthetic one. */
+    write_text(DISABLED, "");
+    check(100, 0, 1, 1000, 0);
+    check(100, 1, 1, 1000, 0);
+    check(102, 0, 0, 1000, 0);
+    check(100, 1, 0, 1000, 0);
+    remove_file(DISABLED);
+    check(101, 0, 1, 1000, 1);
     check(101, 1, 1, 1000, 1);
 
     assert(close(client) == 0);

@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stddef.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -33,6 +34,7 @@ enum {
     RECORD_SIZE = 1000,
     TURN = 100,
     MANEUVER = 101,
+    ROUTE = 102,
     AA = 0,
     CARPLAY = 1,
     AA_FRESH_SECONDS = 6,
@@ -40,6 +42,7 @@ enum {
 };
 
 static int available;
+static atomic_uint forwarded[2];
 
 /* systemd also runs root ExecStartPre helpers with the unit environment.
  * Only the unprivileged simplenav receiver owns this hook. */
@@ -146,19 +149,40 @@ static void filter(int fd, unsigned char *data, size_t length)
     if (length < 9) return;
     memcpy(&event, data, 4);
     memcpy(&technology, data + 4, 4);
-    if ((event != TURN && event != MANEUVER) ||
-        (technology != AA && technology != CARPLAY)) return;
+    if ((event != TURN && event != MANEUVER && event != ROUTE) ||
+        (technology != AA && technology != CARPLAY) || !from_phone(fd)) return;
 
-    /* Leave route checks (102) and CarPlay's route-ended state intact so
-     * SimpleNav can retire an existing route, including after a toggle. */
+    /* A real route end supersedes any pending clear. Never rewrite the
+     * phone's route checks, including AA guidance activation. */
+    if (event == ROUTE) {
+        if (!data[8]) atomic_store(&forwarded[technology], 0);
+        return;
+    }
     if (technology == CARPLAY && event == TURN) {
         uint32_t state;
         if (length < 16) return;
         memcpy(&state, data + 12, 4);
-        if (state == 0) return;
+        if (state == 0) {
+            atomic_store(&forwarded[CARPLAY], 0);
+            return;
+        }
     }
-    if (!from_phone(fd) || access(DISABLED, F_OK) == 0 || errno != ENOENT) return;
-    if (technology == AA ? !aa_active() : !cp_active()) return;
+    if (access(DISABLED, F_OK) == 0 || errno != ENOENT ||
+        !(technology == AA ? aa_active() : cp_active())) {
+        atomic_store(&forwarded[technology], 1);
+        return;
+    }
+
+    /* Retire previously visible guidance once, in the receiver's own
+     * dispatch loop. AA uses 102/inactive. For CarPlay use 100/state zero:
+     * 102/inactive would signal termination of the entire phone session.
+     * A short maneuver cannot carry the CarPlay state; wait for the next. */
+    if ((technology == AA || length >= 16) && atomic_exchange(&forwarded[technology], 0)) {
+        uint32_t clear = technology == AA ? ROUTE : TURN;
+        memcpy(data, &clear, sizeof(clear));
+        memset(data + 8, 0, length - 8);
+        return;
+    }
 
     /* Receive_Parsing ignores unknown events. Preserve the technology word
      * for the socket watchdog, and never return a fake EOF or short read. */
