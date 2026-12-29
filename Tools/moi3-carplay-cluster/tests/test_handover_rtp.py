@@ -34,7 +34,7 @@ class Rsi(BaseHTTPRequestHandler):
         values = {
             DISPLAY.rsplit('/', 1)[0]: [dict(name='navi-kombi-display', uri=DISPLAY)],
             STREAM.rsplit('/', 1)[0]: [dict(name='navi-kombi-streamparameters', uri=STREAM,
-                                           ip='ff14::2:4%lo', port=42800)],
+                                           **self.server.endpoint)],
             SURFACE.rsplit('/', 1)[0]: [surface],
             SURFACE: surface,
         }
@@ -64,9 +64,10 @@ def owner(proc, pid, started, cmdline, exe):
 @unittest.skipUnless(os.environ.get('CARPLAY_HANDOVER_PROBE'), 'requires the ARM handover probe')
 class HandoverTest(unittest.TestCase):
     def check_route(self, mode, *, port=49501, started=510, peer=PEER, exe=MSS,
-                    owns_port=True, extra_socket=False, old_port_held=False):
+                    owns_port=True, extra_socket=False, old_port_held=False, endpoint=None):
         with TemporaryDirectory() as work, ThreadingHTTPServer(('127.0.0.1', 0), Rsi) as rsi:
             rsi.linked = mode == 'park'
+            rsi.endpoint = endpoint if endpoint is not None else dict(ip='ff14::2:4%lo', port=42800)
             rsi.mutations = []
             Thread(target=rsi.serve_forever, daemon=True).start()
             try:
@@ -95,6 +96,17 @@ class HandoverTest(unittest.TestCase):
                 return result, rsi.linked, rsi.mutations
             finally:
                 rsi.shutdown()
+
+    def test_live_and_partial_destinations(self):
+        for endpoint, expected in (
+            (dict(ipAddress='ff14::2:5%lo', port=42801), 'live ff14::2:5%lo 42801'),
+            (dict(ip='ff14::2:4%lo'), 'fallback ff14::2:4%lo 42800'),
+        ):
+            with self.subTest(endpoint=endpoint):
+                result, _, changes = self.check_route('endpoint', endpoint=endpoint)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(changes, [])
 
     def test_native_socket_can_park_without_trace_listener(self):
         result, linked, changes = self.check_route('park')

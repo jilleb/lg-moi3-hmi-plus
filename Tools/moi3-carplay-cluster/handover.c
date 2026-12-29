@@ -1003,36 +1003,17 @@ int cluster_endpoint(struct endpoint *out)
         json_object_put(root);
     }
 
-    char iface[64];
-    if (detect_cluster_iface(iface, sizeof(iface)) != 0)
-        (void)copy_str(iface, sizeof(iface), DEFAULT_IFACE);
-
-    char dst[96];
-    if (ip[0]) {
-        if (strchr(ip, '%')) {
-            if (copy_str(dst, sizeof(dst), ip) != 0)
-                (void)copy_str(dst, sizeof(dst), DEFAULT_GROUP_DST);
-        } else {
-            int n = snprintf(dst, sizeof(dst), "%s%%%s", ip, iface);
-            if (n < 0 || (size_t)n >= sizeof(dst))
-                (void)copy_str(dst, sizeof(dst), DEFAULT_GROUP_DST);
-        }
+    if (strchr(ip, '%')) {
+        if (copy_str(out->dst, sizeof(out->dst), ip)) return -1;
     } else {
-        if (copy_str(dst, sizeof(dst), DEFAULT_GROUP_DST) != 0)
-            return -1;
+        char iface[64];
+        if (detect_cluster_iface(iface, sizeof(iface)) != 0)
+            (void)copy_str(iface, sizeof(iface), DEFAULT_IFACE);
+        int n = snprintf(out->dst, sizeof(out->dst), "%s%%%s", ip[0] ? ip : DEFAULT_GROUP_DST, iface);
+        if (n < 0 || (size_t)n >= sizeof(out->dst)) return -1;
     }
-    if (!strchr(dst, '%')) {
-        char with_iface[96];
-        int n = snprintf(with_iface, sizeof(with_iface), "%s%%%s", dst, iface);
-        if (n < 0 || (size_t)n >= sizeof(with_iface))
-            return -1;
-        if (copy_str(dst, sizeof(dst), with_iface) != 0)
-            return -1;
-    }
-    if (copy_str(out->dst, sizeof(out->dst), dst) != 0)
-        return -1;
     out->port = port ? port : DEFAULT_GROUP_PORT;
-    return 0;
+    return ip[0] && port ? 0 : 1;
 }
 
 /* Only delete after a positive readback of the same, unchanged surface.

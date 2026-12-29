@@ -12,6 +12,13 @@ static int journal_owner(const struct native_owner *owner)
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
+    if (!strcmp(argv[1], "endpoint")) {
+        struct endpoint endpoint;
+        int result = cluster_endpoint(&endpoint);
+        if (result < 0) return 2;
+        printf("%s %s %d\n", result ? "fallback" : "live", endpoint.dst, endpoint.port);
+        return 0;
+    }
     if (!strcmp(argv[1], "park")) return cluster_park(49501, journal_owner) ? 1 : 0;
     struct native_owner owner = {
         .port = 49501, .pid = 314, .started = 510,
