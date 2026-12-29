@@ -6,9 +6,9 @@
  * source port with bound=<port>; ready=1 separately confirms that it finished
  * writing a complete IDR on that binding.
  *
- * Stop the wheel watcher and reap the socket owner before restoring the
- * native route. Retain the journal until the route and MS-S socket agree,
- * including when recovery resumes after a supervisor restart.
+ * On silence, unbind RTP but keep the receiver, sender and secondary display
+ * available for the next phone session. Reap an unresponsive sender before
+ * restoring native. Keep the journal until the route and MS-S socket agree.
  */
 #define _GNU_SOURCE
 #include "settings.h"
@@ -125,7 +125,6 @@ static int restore(void)
 
 static int release(void)
 {
-    unlink(CP_DISPLAY);
     terminate(&wheel);
     /* Reap the actual socket owner before touching native rendering. */
     terminate(&sender);
@@ -133,7 +132,7 @@ static int release(void)
     unlink(STATE);
     unlink(CONTROL);
     source_port = active = 0;
-    last_au = last_out = input_since = input_progress = 0;
+    last_au = last_out = input_since = input_progress = retry_at = 0;
     return restore();
 }
 
@@ -185,12 +184,17 @@ static int change_area(int area)
 }
 
 struct stream { int connected, ready, bound; unsigned long au, out; long stamp; };
-static int stream_state(struct stream *s)
+static int sender_state(struct stream *s)
 {
     char text[256];
     return !read_text(STATE, text, sizeof(text)) &&
            sscanf(text, "conn=%d ready=%d bound=%d au=%lu out=%lu ms=%ld", &s->connected, &s->ready,
-                  &s->bound, &s->au, &s->out, &s->stamp) == 6 && s->connected;
+                  &s->bound, &s->au, &s->out, &s->stamp) == 6;
+}
+
+static int stream_state(struct stream *s)
+{
+    return sender_state(s) && s->connected;
 }
 
 static int aa_busy(void)
@@ -223,6 +227,39 @@ static int journal(const struct native_owner *owner)
     return publish(PARKED, text, n);
 }
 
+enum stream_result { STREAM_OK, INPUT_QUIET, OUTPUT_STALLED };
+
+/* Before the first bind request the monitor cannot own the port. A failed
+ * park may still have detached native, so resolve its journal either way. */
+static int resume_monitor(enum stream_result reason)
+{
+    source_port = active = 0;
+    input_since = input_progress = 0;
+    if (restore()) sleep(2);  /* main retries before any new takeover */
+    retry_at = now() + (reason == INPUT_QUIET ? 2000 : 10000);
+    return 0;
+}
+
+/* A bind may be in flight even if source_port has not been acknowledged.
+ * Keep unbind in place so the sender accepts the same bind command again. */
+static int handback(int port, enum stream_result reason)
+{
+    terminate(&wheel);
+    if (publish(CONTROL, "unbind", 6)) return -1;
+    long requested = now();
+    while (!stopping && now() - requested < 2500) {
+        struct stream s;
+        if (sender_state(&s) && !s.bound && s.stamp > requested && s.stamp <= now() &&
+            cluster_port_free(port)) {
+            last_au = s.au;
+            last_out = s.out;
+            return resume_monitor(reason);
+        }
+        usleep(50000);
+    }
+    return -1;  /* no proof of unbind: release() must reap the socket owner */
+}
+
 /* A free port is only permission to try. The sender reports bound=<port>
  * after bind/connect; ready and the first complete IDR remain a separate gate. */
 static int bind_port(int port, const char *cmd, int len, long started)
@@ -233,7 +270,11 @@ static int bind_port(int port, const char *cmd, int len, long started)
     while (!stopping && now() < deadline) {
         struct selection wanted;
         struct stream s;
-        if (selection(&wanted) || wanted.cluster != CARPLAY || aa_busy() || !stream_state(&s)) break;
+        if (selection(&wanted) || wanted.cluster != CARPLAY || aa_busy() || !sender_state(&s)) break;
+        if (!s.connected) {
+            if (requested || retry_after) return handback(port, INPUT_QUIET);
+            return resume_monitor(INPUT_QUIET);
+        }
         long t = now();
         if (t >= deadline) break;
         if (requested) {
@@ -262,9 +303,20 @@ static int bind_port(int port, const char *cmd, int len, long started)
 
 static int takeover(void)
 {
-    long started = now();
     int port = cluster_port();
     if (port <= 0 || aa_busy()) return 0;
+    /* A monitor survives multiple native sessions. Its destination is fixed
+     * at exec; replace it while native still owns the port, never mid-park. */
+    struct endpoint next;
+    int fallback = cluster_endpoint(&next);
+    if (fallback < 0) return 0;
+    if (next.port != destination.port || strcmp(next.dst, destination.dst)) {
+        if (fallback) return 0;
+        if (release()) return -1;
+        destination = next;
+        return monitor(1);  /* require fresh input from the replacement */
+    }
+    long started = now();
     char reply[96], cmd[128];
     int len = snprintf(cmd, sizeof(cmd), "bind %d", port);
     unsigned seq;
@@ -274,13 +326,16 @@ static int takeover(void)
               reply, sizeof(reply), 2200) && sscanf(reply, "%u %lu %lu", &seq, &clock, &stamp) == 3 &&
               seq <= 65535 && clock <= 0x1ffffffffUL && stamp <= (unsigned long)now())
         len += snprintf(cmd + len, sizeof(cmd) - len, " %u %lu %lu", seq, clock, stamp);
-    if (cluster_park(port, journal)) return -1;
+    if (cluster_park(port, journal)) {
+        struct stream s;
+        return resume_monitor(stream_state(&s) && fresh_input(&s, now()) ? OUTPUT_STALLED : INPUT_QUIET);
+    }
     return bind_port(port, cmd, len, started);
 }
 
 /* A stalled encoder is different from a quiet phone. Charge output stalls
  * only while input advances; don't bill the first resumed frame for the gap. */
-static int watch_stream(const struct stream *s, long t)
+static enum stream_result watch_stream(const struct stream *s, long t)
 {
     int advancing = s && s->au > last_au;
     if (advancing) {
@@ -293,9 +348,9 @@ static int watch_stream(const struct stream *s, long t)
         active = 1;
         progress = t;
     }
-    if (t - input_progress >= 4500) return -1;
-    if (!active) return t - progress >= TAKEOVER_MS ? -1 : 0;
-    return advancing && t - progress >= 3000 ? -1 : 0;
+    if (t - input_progress >= 4500) return INPUT_QUIET;
+    if (!active) return s && t - progress >= TAKEOVER_MS ? OUTPUT_STALLED : STREAM_OK;
+    return advancing && t - progress >= 3000 ? OUTPUT_STALLED : STREAM_OK;
 }
 
 static int supervise(int cluster, int route)
@@ -304,7 +359,10 @@ static int supervise(int cluster, int route)
     static int pending_area = -1;
     struct cp_display next;
     if (!cluster || display_settings(&next)) {
-        if (route) return -1;
+        if (route) {
+            unlink(CP_DISPLAY);
+            return -1;
+        }
         next = (struct cp_display){.area = CP_CENTER_SPLIT, .url = "maps:/car/instrumentcluster/map"};
     }
     if (sender > 0 && waitpid(sender, NULL, WNOHANG) == sender) {
@@ -327,11 +385,12 @@ static int supervise(int cluster, int route)
     if (!route) return 0;
     struct stream s;
     long t = now();
-    if (!stream_state(&s)) {
-        input_since = 0;
-        return source_port ? watch_stream(NULL, t) : 0;
-    }
+    int connected = stream_state(&s);
     if (!source_port) {
+        if (!connected) {
+            input_since = 0;
+            return 0;
+        }
         if (!s.au || s.au == last_au) {
             if (t - input_progress > 600) input_since = 0;
             return 0;
@@ -343,7 +402,8 @@ static int supervise(int cluster, int route)
         retry_at = t + 2000;
         return takeover();
     }
-    if (watch_stream(&s, t)) return -1;
+    enum stream_result result = watch_stream(connected ? &s : NULL, t);
+    if (result != STREAM_OK) return handback(source_port, result);
     if (active && (wheel <= 0 || waitpid(wheel, NULL, WNOHANG) != 0)) wheel = spawn(NULL, -1);
     return 0;
 }
@@ -378,11 +438,13 @@ int main(int argc, char **argv)
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
     unlink(READY);
+    unlink(CP_DISPLAY);
     unlink(CP_TILE_READY);
     tile_stop();
     if (argc == 2 && !strcmp(argv[1], "--restore")) return release() != 0;
     if (argc != 1 || release() || publish(READY, "1\n", 2)) return 1;
     int tile_supported = !access(TILE, X_OK) && !publish(CP_TILE_READY, "1\n", 2);
+    int selected = 0;
     while (!stopping) {
         struct selection wanted;
         struct stat st;
@@ -393,10 +455,14 @@ int main(int argc, char **argv)
                             !strcmp(preference, "1\n");
         int sources_ok = settings_ok && !selection(&wanted);
         int cluster = sources_ok && wanted.cluster == CARPLAY;
+        /* Display negotiation follows the selected outputs, not RTP ownership
+         * or a transient sender restart. Home alone still needs stream 111. */
+        if (selected && !cluster && !tile_selected) unlink(CP_DISPLAY);
+        selected = cluster || tile_selected;
         tile_update(tile_selected);
         int route = cluster && sender && cluster_monitor;
         if (cluster && !route && now() >= cluster_retry_at) {
-            route = !cluster_endpoint(&destination);
+            route = cluster_endpoint(&destination) >= 0;
             if (!route) cluster_retry_at = now() + 5000;
         }
         if (!cluster) cluster_retry_at = 0;
@@ -405,7 +471,7 @@ int main(int argc, char **argv)
             if (release()) sleep(2);
             continue;
         }
-        if (!cluster_monitor || !sender) {
+        if (!source_port) {
             if (restore()) { sleep(2); continue; }
         }
         int projected = !sources_ok || !project(wanted);
@@ -420,5 +486,6 @@ int main(int argc, char **argv)
     unlink(CP_TILE_READY);
     tile_stop();
     unlink(READY);
+    unlink(CP_DISPLAY);
     return release() != 0;
 }

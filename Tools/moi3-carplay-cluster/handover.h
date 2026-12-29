@@ -15,9 +15,9 @@
  * MOI3_HANDOVER_RSI_TIMEOUT_MS (2.0 s) and is cut off at the action deadline.
  *
  * Return contract:
- *   cluster_endpoint: 0 on success (RSI answer, or multicast defaults with the
- *                     detected interface when RSI has no usable answer), -1
- *                     only for a null/overflowing out endpoint.
+ *   cluster_endpoint: 0 for a live RSI destination, 1 when using multicast
+ *                     defaults for missing address or port, -1 on error.
+ *                     Defaults may start a monitor, not redirect a live one.
  *   cluster_port:     discovered UDP source port, or -1 if MS-S is absent,
  *                     owns no bound UDP socket, or the answer is ambiguous.
  *   cluster_park:     calls journal(owner) after validating the native route and
