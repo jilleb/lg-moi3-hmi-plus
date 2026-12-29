@@ -142,7 +142,7 @@ final class TileSettingsPanel {
         for(int kind:ClusterMapSettings.kinds()){
             Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);
         }
-        for(int kind:new int[]{MapSourceSettings.CLUSTER,MapSourceSettings.TILE,ClusterMapSettings.AA_SETTINGS,CarplaySettings.PAGE}){
+        for(int kind:new int[]{MapSourceSettings.CLUSTER,MapSourceSettings.TILE,ClusterMapSettings.HIDE_OVERLAYS,ClusterMapSettings.AA_SETTINGS,CarplaySettings.PAGE}){
             Row row=state.make(kind,false);row.set_availableInVariant(false);state.masters.add(row);
         }
         for(int kind:CarplaySettings.kinds()){
@@ -450,7 +450,7 @@ final class TileSettingsPanel {
                kind==SCOPE&&!PerformanceExtension.enabled("SignalScope")||
                kind==LAUNCH&&!PerformanceExtension.enabled("LaunchTimer")||
                kind==POWER_UNIT&&!PerformanceExtension.enabled("Performance"))return false;
-            if(MapSourceSettings.owns(kind)||kind==ClusterMapSettings.AA_SETTINGS)return page==ClusterSettingsNavigation.CLUSTER;
+            if(MapSourceSettings.owns(kind)||kind==ClusterMapSettings.HIDE_OVERLAYS||kind==ClusterMapSettings.AA_SETTINGS)return page==ClusterSettingsNavigation.CLUSTER;
             if(CarplaySettings.owns(kind)){
                 if(kind==CarplaySettings.PAGE)return page==ClusterSettingsNavigation.CLUSTER&&CarplaySettings.available();
                 if(CarplaySettings.ownsInset(kind))return page==ClusterSettingsNavigation.CARPLAY_SAFE_AREA_PAGE;
@@ -476,7 +476,7 @@ final class TileSettingsPanel {
         }
         void showPage(int next){
             if(next!=ClusterSettingsNavigation.EXPERT)closeSignalTest();
-            if(next==ClusterSettingsNavigation.CLUSTER)MapSourceSettings.reload();
+            if(next==ClusterSettingsNavigation.CLUSTER)ClusterMapSettings.reload();
             ToolboxSettings.cancelConfirmationWhenLeaving(next);
             if(page==ClusterSettingsNavigation.EXPERT&&next!=page)expertMenu.close();
             boolean custom=next!=ClusterSettingsNavigation.SCREEN;
@@ -605,13 +605,14 @@ final class TileSettingsPanel {
                     if(child.get_height()==originalHeight)child.set_height(height);
             }
             if(ClusterPixelControl.owns(kind)&&!option)row.pixels=new ClusterPixelControl(row,kind,optionDonor(popup),view,new Runnable(){public void run(){syncValues();}});
-            if(kind==CarplaySettings.CENTER_MAP&&!option)prepareCenterSubtitle(row);
+            if(kind==CarplaySettings.CENTER_MAP&&!option)prepareSubtitle(row,"maps.centerMapDescription","HMIPlus_Center_Map_Subtitle");
+            else if(kind==ClusterMapSettings.HIDE_OVERLAYS&&!option)prepareSubtitle(row,"maps.hideNavigationOverlaysDescription","HMIPlus_Overlay_Subtitle");
             row.button.getController().addOutEventListener(row.listener);rows.add(row);row.sync(0);return row;
         }
-        private void prepareCenterSubtitle(Row row){
+        private void prepareSubtitle(Row row,String key,String name){
             TextAreaModel subtitle=(TextAreaModel)NativeSettingsWidgets.copy(NativeSettingsWidgets.find(toggle,"TextLabel"),null,
-                    Collections.<WidgetModel,WidgetModel>emptyMap(),"HMIPlus_Center_Map_Subtitle");
-            subtitle.set_text(TileText.text("maps.centerMapDescription"));
+                    Collections.<WidgetModel,WidgetModel>emptyMap(),name);
+            subtitle.set_text(TileText.text(key));
             de.vw.mib.graphics.font.FontAttribs donorFont=subtitle.get_font();
             if(donorFont!=null){
                 de.vw.mib.graphics.font.FontAttribs font=new de.vw.mib.graphics.font.FontAttribs(donorFont);
@@ -626,7 +627,7 @@ final class TileSettingsPanel {
             row.set_height(118);
             row.text.set_layoutable(false);row.text.set_x(18);row.text.set_y(4);
             row.text.set_width(Math.max(1,row.get_width()-180));row.text.set_height(40);
-            row.subtitle=subtitle;
+            row.subtitle=subtitle;row.subtitleKey=key;
             row.setChildren(append(row.getChildren(),Collections.<WidgetModel>singletonList(subtitle)));
         }
         private void attachHiddenCreditAction(Row row,int width){
@@ -680,6 +681,7 @@ final class TileSettingsPanel {
         ClusterPixelControl pixels;
         AbstractButtonModel button;
         TextAreaModel text,value,subtitle;
+        String subtitleKey;
         int index;
         Row(){this(null,0,false);}
         Row(State state,int kind,boolean option){this.state=state;this.kind=kind;this.option=option;}
@@ -701,7 +703,7 @@ final class TileSettingsPanel {
         }
         void sync(int index) {
             if(state==null)return;this.index=index;
-            if(subtitle!=null)subtitle.set_text(TileText.text("maps.centerMapDescription"));
+            if(subtitle!=null&&subtitleKey!=null)subtitle.set_text(TileText.text(subtitleKey));
             if(ToolboxSettings.information(kind)){
                 text.set_text(ToolboxSettings.informationText(kind));
                 // ListItem publishes height changes to the native list and scrollbar.

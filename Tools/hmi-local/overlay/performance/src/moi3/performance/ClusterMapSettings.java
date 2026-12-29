@@ -9,7 +9,7 @@ import java.util.*;
 
 /** All supported cluster.ini values. Saves desired settings; never controls AA. */
 final class ClusterMapSettings {
-    static final int BASE=100, STATUS=115, RESET=116, RESTART=119, AA_SETTINGS=139, COUNT=15, MAX_BYTES=1023;
+    static final int BASE=100, STATUS=115, RESET=116, RESTART=119, HIDE_OVERLAYS=121, AA_SETTINGS=139, COUNT=15, MAX_BYTES=1023;
     static final String[] KEYS={"features.hide_turn_card","features.content_safe_area","image.offset_x","image.offset_y",
         "image.margin_top","image.margin_bottom","image.margin_left","image.margin_right","image.preserve_aspect_ratio",
         "image.content_inset_top","image.content_inset_bottom","guard.stall_timeout_seconds","guard.restore_native_on_stop",
@@ -26,19 +26,22 @@ final class ClusterMapSettings {
     private static long revision;
     private static String message="maps.status.live";
     private static byte[] loadedFile;
+    private static boolean overlaysHidden=true,overlaysAvailable;
     private ClusterMapSettings(){}
 
     // Keep the persisted aspect-ratio field/IDs compatible; it is no longer a UI option.
     static int[] kinds(){int[] result=new int[COUNT+3];int at=0;result[at++]=RESTART;result[at++]=STATUS;result[at++]=ClusterQualitySettings.FPS;for(int i=0;i<COUNT;i++)if(BASE+i!=108)result[at++]=BASE+i;result[at]=RESET;return result;}
-    static boolean owns(int kind){return ClusterQualitySettings.owns(kind)||kind>=BASE&&kind<=RESET||kind==RESTART||kind==AA_SETTINGS||MapSourceSettings.owns(kind);}
-    static boolean enabled(int kind){
+    static boolean owns(int kind){return ClusterQualitySettings.owns(kind)||kind>=BASE&&kind<=RESET||kind==RESTART||kind==HIDE_OVERLAYS||kind==AA_SETTINGS||MapSourceSettings.owns(kind);}
+    static synchronized boolean enabled(int kind){
+        if(kind==HIDE_OVERLAYS){load();return overlaysAvailable;}
         if(kind==AA_SETTINGS)return MapSourceSettings.selected(MapSourceSettings.CLUSTER)==MapSourceSettings.ANDROID_AUTO;
         if(!owns(kind)||MapSourceSettings.owns(kind))return true;
         if(kind==STATUS)return true;
         return MapSourceSettings.selected(MapSourceSettings.CLUSTER)==MapSourceSettings.ANDROID_AUTO;
     }
-    static boolean isBoolean(int kind){return kind==100||kind==101||kind==108||kind==112||kind==114;}
+    static boolean isBoolean(int kind){return kind==HIDE_OVERLAYS||kind==100||kind==101||kind==108||kind==112||kind==114;}
     static String shortLabel(int kind){
+        if(kind==HIDE_OVERLAYS)return text("maps.hideNavigationOverlays");
         if(ClusterQualitySettings.owns(kind))return ClusterQualitySettings.label(kind);
         if(kind==AA_SETTINGS)return text("maps.androidAutoSettings");
         if(MapSourceSettings.owns(kind))return MapSourceSettings.label(kind);
@@ -50,19 +53,20 @@ final class ClusterMapSettings {
         return kind==100||kind==101||kind==109||kind==110?TileText.format("maps.restartAA",label):label;
     }
     static String label(int kind){
-        if(ClusterQualitySettings.owns(kind)||kind==AA_SETTINGS||kind==RESTART||MapSourceSettings.owns(kind))return shortLabel(kind);
+        if(kind==HIDE_OVERLAYS||ClusterQualitySettings.owns(kind)||kind==AA_SETTINGS||kind==RESTART||MapSourceSettings.owns(kind))return shortLabel(kind);
         if(kind==STATUS)return text("maps.cluster");
         String label=kind==RESET?text("maps.reset"):text("maps."+LABELS[kind-BASE]);
         return TileText.format("maps.clusterLabel",label);
     }
-    static int count(int kind){return ClusterQualitySettings.owns(kind)?ClusterQualitySettings.count(kind):MapSourceSettings.owns(kind)?MapSourceSettings.count(kind):kind==STATUS||kind==RESTART||kind==AA_SETTINGS?1:kind==RESET?2:MAX[kind-BASE]-MIN[kind-BASE]+1;}
+    static int count(int kind){return ClusterQualitySettings.owns(kind)?ClusterQualitySettings.count(kind):MapSourceSettings.owns(kind)?MapSourceSettings.count(kind):kind==STATUS||kind==RESTART||kind==AA_SETTINGS?1:kind==RESET||kind==HIDE_OVERLAYS?2:MAX[kind-BASE]-MIN[kind-BASE]+1;}
     static synchronized int selected(int kind){
         load();
+        if(kind==HIDE_OVERLAYS)return overlaysHidden?1:0;
         if(ClusterQualitySettings.owns(kind))return ClusterQualitySettings.selected(kind);
         if(kind==AA_SETTINGS)return 0;
         return MapSourceSettings.owns(kind)?MapSourceSettings.selected(kind):kind>=STATUS?0:values[kind-BASE]-MIN[kind-BASE];
     }
-    static synchronized boolean checked(int kind){load();return values[kind-BASE]!=0;}
+    static synchronized boolean checked(int kind){load();return kind==HIDE_OVERLAYS?overlaysHidden:values[kind-BASE]!=0;}
     static String option(int kind,int index){
         if(index<0||index>=count(kind))throw new IllegalArgumentException("Invalid cluster option");
         if(ClusterQualitySettings.owns(kind))return ClusterQualitySettings.option(kind,index);
@@ -79,6 +83,17 @@ final class ClusterMapSettings {
     static synchronized void reload(){MapSourceSettings.reload();loaded=false;load();revision++;}
     static synchronized void select(int kind,int index){
         load();if(!owns(kind)||!enabled(kind)||kind==STATUS||index<0||index>=count(kind))return;
+        if(kind==HIDE_OVERLAYS){
+            boolean next=index==1;
+            if(overlaysHidden==next)return;
+            Path marker=overlaysDisabledFile();
+            try{
+                if(next)Files.deleteIfExists(marker);
+                else{Files.createDirectories(marker.toAbsolutePath().getParent());Files.createFile(marker);}
+                overlaysHidden=next;revision++;
+            }catch(IOException failure){message="maps.status.saveFailed";revision++;System.err.println("[CLUSTER SETTINGS] "+failure);}
+            return;
+        }
         if(ClusterQualitySettings.owns(kind)){
             try{if(ClusterQualitySettings.select(desired().toAbsolutePath().getParent(),kind,index)){message=phoneChange()?"maps.status.restartAA":"maps.status.queued";revision++;}}
             catch(IOException failure){message=failure.getMessage()!=null&&failure.getMessage().startsWith("reopen settings")?"maps.status.reopen":"maps.status.saveFailed";revision++;System.err.println("[CLUSTER QUALITY] "+failure);}
@@ -106,6 +121,11 @@ final class ClusterMapSettings {
         catch(IllegalArgumentException invalid){message="maps.status.margins";revision++;}
     }
     static synchronized void toggle(int kind){if(isBoolean(kind))select(kind,checked(kind)?0:1);}
+    private static Path overlaysReadyMarker(){
+        String override=System.getProperty("moi3.cluster.overlays.ready.file","");
+        return Paths.get(override.isEmpty()?"/run/hmiplus-cluster-overlays/ready":override);
+    }
+    private static Path overlaysDisabledFile(){return MapSourceSettings.path().resolveSibling("cluster-overlays.disabled");}
     private static boolean phoneChange(){return ClusterQualitySettings.pending()||values[0]!=phoneApplied[0]||values[1]!=phoneApplied[1]||values[9]!=phoneApplied[9]||values[10]!=phoneApplied[10];}
     private static Path desired(){
         String explicit=System.getProperty("moi3.cluster.settings.file","");
@@ -125,6 +145,8 @@ final class ClusterMapSettings {
     }
     private static void load(){
         if(loaded)return;loaded=true;values=DEFAULTS.clone();loadedFile=null;message="maps.status.live";
+        overlaysAvailable=!Boolean.getBoolean("moi3.oncar")||Files.isRegularFile(overlaysReadyMarker(),LinkOption.NOFOLLOW_LINKS);
+        overlaysHidden=!Files.exists(overlaysDisabledFile(),LinkOption.NOFOLLOW_LINKS);
         Path path=desired();phoneApplied=DEFAULTS.clone();
         try{ClusterQualitySettings.reload(path.toAbsolutePath().getParent());}
         catch(IOException failure){message="maps.status.saveFailed";System.err.println("[CLUSTER QUALITY] "+failure);}

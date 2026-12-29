@@ -83,6 +83,21 @@ PY
 
 See the native source guides for toolchain and library requirements. [Android Auto cluster renderer](Tools/moi3-aa-cluster/README.md) · [Apple CarPlay maps](Tools/moi3-carplay-cluster/README.md)
 
+### Cluster navigation overlays
+
+For a development build, use a sealed v1.3 beta or v1.31 ZIP and an AArch64 Linux compiler targeting the factory glibc ABI (GLIBC_2.17 symbols). Run the socket tests on ARM64 Linux. The original release recipes stay pinned.
+
+```sh
+make -C Tools/moi3-cluster-overlays test all
+export HMI_OVERLAY_ZIP="$WORK/cluster-overlays.zip"
+python3 -B Tools/hmi-oncar/usb_install/prepare_cluster_overlays.py \
+  --base "$REFERENCE_ZIP" --main "$MAIN" \
+  --library Tools/moi3-cluster-overlays/cluster-overlays.so --out "$HMI_OVERLAY_ZIP"
+python3 -B Tools/hmi-local/tests/test_cluster_overlay_settings.py
+```
+
+Only the checked MU1940, MU1988 and MU1989 SimpleNav receivers are eligible. Registration is for normal boot only. Do not restart `simplenav.service` to test it: the factory failure policy can reboot the unit.
+
 ## Packaging
 
 A complete USB installer requires the release packaging tools and the matching supplier files. Keep module resources, translations and manifests with their owning JARs.
