@@ -96,7 +96,7 @@ python3 -B Tools/hmi-oncar/usb_install/prepare_cluster_overlays.py \
 python3 -B Tools/hmi-local/tests/test_cluster_overlay_settings.py
 ```
 
-Only the checked MU1940, MU1988 and MU1989 SimpleNav receivers are eligible. Registration is for normal boot only. Do not restart `simplenav.service` to test it: the factory failure policy can reboot the unit.
+On normal boot the companion waits for a running, known MU1940, MU1988 or MU1989 SimpleNav. It uses the packaged CarPlay loader to attach once, without starting or restarting the receiver. As with CarPlay, `FailureAction=none` applies for the rest of that boot after attachment. Do not restart `simplenav.service` to test this: its factory failure policy can reboot the unit. The setting becomes available only after the live read binding is verified. Stopping the companion restores factory guidance without unloading code from the running receiver.
 
 ## Packaging
 

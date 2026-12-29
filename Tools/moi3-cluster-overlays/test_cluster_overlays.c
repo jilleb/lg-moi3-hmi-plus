@@ -17,8 +17,8 @@
 #ifndef ROOT
 #define ROOT ""
 #endif
-#define DISABLED ROOT "/vw/moi3-hmi-trial/cluster-overlays.disabled"
-#define READY ROOT "/run/hmiplus-cluster-overlays/ready"
+extern ssize_t overlay_read(int, void *, size_t);
+#define ENABLED ROOT "/run/hmiplus-cluster-overlays/enabled"
 #define AA_GUARD ROOT "/tmp/moi3-aa-cluster/guard.status"
 #define CP_STATE ROOT "/run/hmiplus-carplay/sender.state"
 
@@ -136,7 +136,7 @@ static void check(uint32_t event, uint32_t tech, uint32_t state,
     memset(received, 0xa5, sizeof(received));
     assert(write(client, packet, bytes) == (ssize_t)bytes);
     errno = EBUSY;
-    assert(read(server, received, sizeof(received)) == (ssize_t)bytes);
+    assert(overlay_read(server, received, sizeof(received)) == (ssize_t)bytes);
     assert(errno == EBUSY);
     if (expected == CLEAR) {
         assert(received[0] == (tech == 0 ? 102u : 100u));
@@ -150,30 +150,19 @@ static void check(uint32_t event, uint32_t tech, uint32_t state,
     }
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-    int unavailable = argc == 2 && !strcmp(argv[1], "unavailable");
-    int blocked = argc == 2 && !strcmp(argv[1], "blocked");
-
     ensure_dir(ROOT "/tmp");
     ensure_dir(ROOT "/tmp/moi3-aa-cluster");
     ensure_dir(ROOT "/run");
     ensure_dir(ROOT "/run/hmiplus-carplay");
-    remove_file(DISABLED);
-
-    if (unavailable || blocked) {
-        assert(access(READY, F_OK) != 0);
-        write_aa(mono_sec(), "live", 1, 0);
-        write_cp(mono_ms(), 1, 1, 42800, 120, 118);
-        connect_pair(ROOT "/tmp/Simple_Socket");
-        check(100, 0, 1, 1000, 0);
-        check(101, 1, 1, 1000, 0);
-        puts("Cluster overlays: unarmed hook left factory traffic unchanged");
-        return 0;
-    }
-
-    assert(access(READY, F_OK) == 0);
     connect_pair(ROOT "/tmp/Simple_Socket");
+    write_aa(mono_sec(), "live", 1, 0);
+    write_cp(mono_ms(), 1, 1, 42800, 120, 118);
+    check(100, 0, 1, 1000, 0);
+    check(101, 1, 1, 1000, 0);
+    ensure_dir(ROOT "/run/hmiplus-cluster-overlays");
+    write_text(ENABLED, "");
     remove_file(AA_GUARD);
     remove_file(CP_STATE);
     check(100, 0, 1, 1000, 0);
@@ -261,15 +250,13 @@ int main(int argc, char **argv)
     check(100, 1, 1, 1000, CLEAR);
     write_aa(mono_sec(), "live", 1, 0);
 
-    /* The disabled marker toggles suppression per update. */
-    int fd = open(DISABLED, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0);
-    assert(close(fd) == 0);
+    /* Losing the live enable marker must always restore factory behavior. */
+    remove_file(ENABLED);
     check(100, 0, 1, 1000, 0);
     check(101, 0, 1, 1000, 0);
     check(100, 1, 1, 1000, 0);
     check(101, 1, 1, 1000, 0);
-    assert(unlink(DISABLED) == 0);
+    write_text(ENABLED, "");
     /* One clear per phone, even when the first hidden update is a
      * maneuver. A short CP record must not consume the pending clear. */
     check(101, 1, 1, 9, 1);
@@ -281,34 +268,34 @@ int main(int argc, char **argv)
     check(101, 1, 1, 1000, 1);
 
     /* Genuine clears before the next update cancel our synthetic one. */
-    write_text(DISABLED, "");
+    remove_file(ENABLED);
     check(100, 0, 1, 1000, 0);
     check(100, 1, 1, 1000, 0);
     check(102, 0, 0, 1000, 0);
     check(100, 1, 0, 1000, 0);
-    remove_file(DISABLED);
+    write_text(ENABLED, "");
     check(101, 0, 1, 1000, 1);
     check(101, 1, 1, 1000, 1);
 
     assert(close(client) == 0);
     char buf[1000];
-    assert(read(server, buf, sizeof(buf)) == 0);
+    assert(overlay_read(server, buf, sizeof(buf)) == 0);
     assert(close(server) == 0);
     connect_pair(ROOT "/tmp/Simple_Socket.other");
     check(100, 0, 1, 1000, 0);
     check(101, 1, 1, 1000, 0);
     assert(close(client) == 0);
-    assert(read(server, buf, sizeof(buf)) == 0);
+    assert(overlay_read(server, buf, sizeof(buf)) == 0);
     assert(close(server) == 0);
 
     uint32_t record[250] = {100, 0, 1, 1, 300};
     uint32_t received[250];
-    fd = open(ROOT "/tmp/plain_record", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    int fd = open(ROOT "/tmp/plain_record", O_RDWR | O_CREAT | O_TRUNC, 0644);
     assert(fd >= 0);
     assert(write(fd, record, sizeof(record)) == (ssize_t)sizeof(record));
     assert(lseek(fd, 0, SEEK_SET) == 0);
     errno = EBUSY;
-    assert(read(fd, received, sizeof(received)) == (ssize_t)sizeof(received));
+    assert(overlay_read(fd, received, sizeof(received)) == (ssize_t)sizeof(received));
     assert(errno == EBUSY);
     assert(!memcmp(record, received, sizeof(record)));
     assert(close(fd) == 0);

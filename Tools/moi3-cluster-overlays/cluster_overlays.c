@@ -23,9 +23,7 @@ extern ssize_t __read(int, void *, size_t);
 #ifndef ROOT
 #define ROOT ""
 #endif
-#define SETTINGS ROOT "/vw/moi3-hmi-trial"
-#define DISABLED SETTINGS "/cluster-overlays.disabled"
-#define READY ROOT "/run/hmiplus-cluster-overlays/ready"
+#define ENABLED ROOT "/run/hmiplus-cluster-overlays/enabled"
 #define SIMPLE_SOCKET ROOT "/tmp/Simple_Socket"
 #define AA_GUARD ROOT "/tmp/moi3-aa-cluster/guard.status"
 #define CP_STATE ROOT "/run/hmiplus-carplay/sender.state"
@@ -41,31 +39,7 @@ enum {
     CP_FRESH_MS = 600
 };
 
-static int available;
 static atomic_uint forwarded[2];
-
-/* systemd also runs root ExecStartPre helpers with the unit environment.
- * Only the unprivileged simplenav receiver owns this hook. */
-static int process_allowed(void)
-{
-#ifdef CLUSTER_OVERLAYS_TEST
-    return 1;
-#else
-    return geteuid() != 0 && program_invocation_short_name &&
-           !strcmp(program_invocation_short_name, "simplenav");
-#endif
-}
-
-/* systemd owns the lifetime of the runtime directory. If the service user
- * cannot see preferences or report readiness, keep factory behavior. */
-__attribute__((constructor)) static void ready(void)
-{
-    if (!process_allowed() || access(SETTINGS, X_OK) != 0) return;
-    int fd = open(READY, O_CREAT | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    close(fd);
-    available = 1;
-}
 
 static int read_status(const char *path, char *text, size_t size)
 {
@@ -167,7 +141,7 @@ static void filter(int fd, unsigned char *data, size_t length)
             return;
         }
     }
-    if (access(DISABLED, F_OK) == 0 || errno != ENOENT ||
+    if (access(ENABLED, F_OK) != 0 ||
         !(technology == AA ? aa_active() : cp_active())) {
         atomic_store(&forwarded[technology], 1);
         return;
@@ -189,11 +163,11 @@ static void filter(int fd, unsigned char *data, size_t length)
     memset(data, 0xff, sizeof(event));
 }
 
-/* Internal status reads use __read too so the hook cannot recurse. */
-ssize_t read(int fd, void *buffer, size_t count)
+/* Only the verified SimpleNav read slot calls this function. */
+ssize_t overlay_read(int fd, void *buffer, size_t count)
 {
     ssize_t size = __read(fd, buffer, count);
-    if (available && count == RECORD_SIZE && size > 0) {
+    if (count == RECORD_SIZE && size > 0) {
         int saved = errno;
         filter(fd, buffer, (size_t)size);
         errno = saved;

@@ -58,6 +58,7 @@ def assemble(archive, work, main, library):
     changes = {
         CLUSTER + 'cluster-overlays.so': binary,
         CLUSTER + 'register-overlays.sh': (OVERLAYS / 'register.sh').read_bytes(),
+        CLUSTER + 'activate_overlays.py': (OVERLAYS / 'activate_overlays.py').read_bytes(),
         boot: replace_once(archive.read(boot).decode(), anchor, register + '\n' + anchor).encode(),
     }
     checksum = CLUSTER + 'SHA256SUMS'
@@ -74,7 +75,8 @@ def assemble(archive, work, main, library):
     changes[CONFIG] = replace_once(archive.read(CONFIG).decode(), 'tile-runtime.sha256=' + module['sha256'],
                                     'tile-runtime.sha256=' + digest).encode()
     module['sha256'] = digest
-    package.update(base=package['release'], release='cluster-overlays-' + digest[:12], sequence=package['sequence'] + 1)
+    identity = sha(changes[RUNTIME] + changes[checksum])
+    package.update(base=package['release'], release='cluster-overlays-' + identity[:12], sequence=package['sequence'] + 1)
     manifest.update(release=package['release'], config_sha256=sha(changes[CONFIG]))
     changes[HMI_MANIFEST] = json_bytes(manifest)
     for member in (RUNTIME, CONFIG, HMI_MANIFEST):

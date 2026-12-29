@@ -9,11 +9,5 @@ cluster-overlays.so: cluster_overlays.c
 .PHONY: all test
 test:
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-	mkdir -p "$$tmp/tmp" "$$tmp/vw/moi3-hmi-trial"; \
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SOFLAGS) -DROOT=\"$$tmp\" -DCLUSTER_OVERLAYS_TEST cluster_overlays.c -o "$$tmp/filter.so"; \
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SOFLAGS) -DROOT=\"$$tmp\" cluster_overlays.c -o "$$tmp/prod.so"; \
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DROOT=\"$$tmp\" test_cluster_overlays.c -o "$$tmp/check"; \
-	LD_PRELOAD="$$tmp/filter.so" "$$tmp/check" unavailable; \
-	mkdir -p "$$tmp/run/hmiplus-cluster-overlays"; \
-	LD_PRELOAD="$$tmp/prod.so" "$$tmp/check" blocked; \
-	LD_PRELOAD="$$tmp/filter.so" "$$tmp/check"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -DROOT=\"$$tmp\" cluster_overlays.c test_cluster_overlays.c -o "$$tmp/check"; \
+	"$$tmp/check"
